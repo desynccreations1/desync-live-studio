@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>DESYNC LAB - Gravity Collapse (prototype v0.2.1)</title>
+<!--
+  DESYNC LAB · GRAVITY COLLAPSE · prototype v0.2.1
+  - Audio graph and audio recovery are copied unchanged from A2.1 (reference).
+  - The visual engine is disposable: any WebGL failure falls back to a static
+    cinematic frame and NEVER touches audio playback.
+  - Raw WebGL2, no libraries, no network requests. One 30 FPS loop.
+  Controls during the show: double-tap = diagnostics · two-finger tap = control panel
+-->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-user-select:none;user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#stage{position:absolute;left:50%;top:50%;width:100vw;height:56.25vw;max-height:100vh;max-width:177.7778vh;
+  transform:translate(-50%,-50%);overflow:hidden;background:#040406;contain:strict}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+#fallback{position:absolute;inset:-6%;background:#050507 center/cover no-repeat;filter:brightness(.45) saturate(.7);
+  will-change:transform}
+#title{position:absolute;left:5%;bottom:8%;font-size:3.2vmin;font-weight:300;letter-spacing:.28em;
+  color:#f3e6c8;opacity:0;transition:opacity 3s ease;text-shadow:0 0 1.5vmin rgba(0,0,0,.9)}
+#title.on{opacity:.92}
+#brand{position:absolute;right:4.5%;top:6.5%;text-align:right;font-size:1.7vmin;letter-spacing:.42em;color:#e8d7b0;opacity:.55}
+#brand small{display:block;font-size:1.05vmin;letter-spacing:.32em;opacity:.7;margin-top:.7vmin}
+#fade{position:fixed;inset:0;background:#000;opacity:1;transition:opacity 2.5s ease;pointer-events:none;z-index:5}
+#fade.out{opacity:0}
+#hud{position:fixed;left:8px;top:8px;z-index:20;background:rgba(0,0,0,.74);color:#e7c97a;
+  font:12px/1.45 monospace;padding:8px 10px;border-radius:6px;white-space:pre;pointer-events:none;max-width:96vw}
+#ctl{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center}
+#ctl .box{display:grid;grid-template-columns:repeat(3,auto);gap:14px;background:#0d0c0a;padding:22px;border-radius:14px;border:1px solid #5a4a2a}
+button{font-size:19px;padding:13px 20px;border-radius:10px;border:1px solid #6b5a35;background:#15130f;color:#f1e3c2}
+button.go{background:#3a2e14;border-color:#d8b56a}
+button.stop{background:#5a1016;border-color:#e05a5a}
+#refs{position:fixed;right:16px;bottom:16px;z-index:25}
+#setup{position:fixed;inset:0;z-index:40;background:radial-gradient(ellipse at 50% 0%,#1a1610 0%,#070605 60%);overflow:auto;
+  display:flex;align-items:center;justify-content:center}
+#setup .card{width:min(820px,95vw);padding:26px 28px;border:1px solid #3d3322;border-radius:16px;background:rgba(10,9,7,.92)}
+#setup h1{margin:0 0 2px;font-weight:300;letter-spacing:.32em;font-size:24px;color:#e9d3a0}
+#setup h2{margin:0 0 18px;font-weight:300;font-size:13px;opacity:.6;letter-spacing:.22em}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 22px}
+label{display:block;margin:6px 0 6px;font-size:15px;color:#d9c9a6}
+input[type=file],input[type=text],select{width:100%;font-size:16px;color:#eee;background:#14120e;border:1px solid #3d3322;border-radius:8px;padding:9px}
+input[type=range]{width:100%}
+.row{display:flex;gap:12px;align-items:center;margin-top:18px;flex-wrap:wrap}
+#msg{min-height:1.4em;color:#ffd77a;margin-top:12px;font-size:15px;white-space:pre-wrap}
+.hint{font-size:13px;opacity:.6;margin-top:10px;line-height:1.5}
+#dev{font:12px/1.5 monospace;color:#9b8f78;margin-top:12px;white-space:pre-wrap}
+#report{font:12px/1.5 monospace;color:#f3e3b3;background:#120f08;border:1px solid #4a3c1f;border-radius:8px;padding:12px;margin-top:14px;white-space:pre-wrap}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="fallback" hidden></div>
+  <canvas id="gl"></canvas>
+  <div id="brand">DESYNC CREATIONS<small>OUT OF SYNC WITH THE NOISE</small></div>
+  <div id="title"></div>
+</div>
+<div id="fade"></div>
+<div id="hud" hidden></div>
+<button id="refs" hidden>Return to fullscreen</button>
+
+<div id="ctl" hidden>
+  <div class="box">
+    <button id="bHud">Diagnostics</button>
+    <button id="bQual">Quality: Auto</button>
+    <button id="bLose">Simulate context loss</button>
+    <button id="bRestart">Restart song</button>
+    <button id="bFs">Fullscreen</button>
+    <button id="bStop" class="stop">STOP</button>
+    <button id="bClose" style="grid-column:1/4">Close</button>
+  </div>
+</div>
+
+<div id="setup">
+  <div class="card">
+    <h1>DESYNC LAB</h1>
+    <h2>GRAVITY COLLAPSE · PROTOTYPE v0.2.1 · EXPERIMENTAL</h2>
+    <div class="grid">
+      <div><label for="song">Import Song (WAV, FLAC, MP3, M4A)</label>
+        <input type="file" id="song" accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg"></div>
+      <div><label for="img">Import Artwork (optional)</label>
+        <input type="file" id="img" accept="image/*"></div>
+      <div><label for="drops">Drop time(s) — e.g. 0:48, 2:10 (empty = auto-detect, no anticipation)</label>
+        <input type="text" id="drops" placeholder="0:48"></div>
+      <div><label for="sync">SYNC moment on drop #</label>
+        <select id="sync"><option value="1">1 (first drop)</option><option value="2">2</option><option value="3">3</option><option value="0">never</option></select></div>
+      <div><label for="mat">Material</label>
+        <select id="mat"><option value="0">Obsidian &amp; dust</option><option value="1">Liquid glass</option></select></div>
+      <div><label for="qual">Quality Mode</label>
+        <select id="qual"><option value="auto">Auto</option><option value="0">Low</option><option value="1">Medium</option><option value="2">High</option><option value="3">Ultra</option></select></div>
+      <div style="grid-column:1/3"><label for="inten">Cinematic Intensity: <span id="intenV">1.00</span></label>
+        <input type="range" id="inten" min="0.5" max="1.5" step="0.05" value="1"></div>
+    </div>
+    <div class="row">
+      <label style="margin:0"><input type="checkbox" id="loop" checked> Loop song</label>
+    </div>
+    <div class="row">
+      <button id="preview">PREVIEW</button>
+      <button id="start" class="go">START SHOW</button>
+    </div>
+    <div id="msg"></div>
+    <div class="hint">PREVIEW: windowed, diagnostics on. START SHOW: fullscreen, clean output.<br>
+      During the show: <b>double-tap</b> = diagnostics · <b>two-finger tap</b> = controls (quality, context-loss test, STOP).<br>
+      Files stay on this tablet. No network requests.</div>
+    <div id="report" hidden></div>
+    <div id="dev"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const FRAME = 1000 / 30;
+const stage = $('stage'), cv = $('gl');
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+function fmt(sec){ sec = Math.max(0, sec|0); return ((sec/60)|0) + ':' + String(sec%60).padStart(2,'0'); }
+
+let A = null, running = false, userStop = false, raf = 0, last = 0, t0 = 0, urls = [], timers = [];
+let artImg = null, showMode = 'show';
+const logLines = [];
+function log(m){ logLines.unshift(fmt((performance.now()-t0)/1000) + '  ' + m); if (logLines.length > 8) logLines.length = 8; }
+function setMsg(t){ $('msg').textContent = t; }
+const st = { frames:0, ticks:0, late:0, worst:0, stalls:0, sysPause:0, ctxRecover:0, errors:0,
+  glLost:0, glRestored:0, glErrors:0, glFlags:0, fsLost:0, bg:0, prevF:0, prevT:0, fps:0 };
+
+$('inten').oninput = () => { $('intenV').textContent = (+$('inten').value).toFixed(2); };
+(function devInfo(){
+  const t = document.createElement('canvas').getContext('webgl2');
+  $('dev').textContent = 'WebGL2: ' + (t ? 'yes' : 'NO (static fallback will be used)') +
+    ' · DPR ' + (devicePixelRatio||1) + ' · secure ' + (isSecureContext?'yes':'NO') + ' · origin ' + location.origin;
+})();
+
+/* ================= AUDIO — copied unchanged from A2.1 ================= */
+function buildAudio(loop){
+  const ac = new AudioContext({ latencyHint: 'playback' });
+  const el = new Audio();
+  el.preload = 'auto'; el.loop = loop;
+  const src  = ac.createMediaElementSource(el);
+  const song = ac.createGain();
+  const bus  = ac.createGain();
+  const an   = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.82;
+  const split = ac.createChannelSplitter(2);
+  const anL = ac.createAnalyser(), anR = ac.createAnalyser(); anL.fftSize = anR.fftSize = 512;
+  src.connect(song); song.connect(bus); bus.connect(an); an.connect(ac.destination);
+  bus.connect(split); split.connect(anL, 0); split.connect(anR, 1);
+  el.addEventListener('error', () => {
+    st.errors++;
+    const c = el.error ? el.error.code : 0;
+    const why = ['', 'aborted', 'network/read error', 'decode error (corrupt file?)', 'format not supported by Chrome'][c] || ('code ' + c);
+    log('AUDIO ERROR: ' + why);
+    if (!running) setMsg('Audio error: ' + why + '\nTry WAV, MP3 (320 kbps) or M4A/AAC.');
+  });
+  el.addEventListener('waiting', () => { if (running) { st.stalls++; log('audio buffering'); } });
+  el.addEventListener('pause', () => {
+    if (running && !userStop && !el.ended) {
+      st.sysPause++; log('paused by system -> resuming');
+      setTimeout(() => { if (running && el.paused) el.play().catch(e => log('resume failed: ' + e.name)); }, 700);
+    }
+  });
+  el.addEventListener('ended', () => { if (running && !el.loop) { log('song finished'); stopShow('Song finished (loop off).'); } });
+  ac.onstatechange = () => {
+    if (running && ac.state !== 'running' && ac.state !== 'closed') {
+      st.ctxRecover++; log('audio engine ' + ac.state + ' -> resume');
+      ac.resume().catch(() => {});
+    }
+  };
+  return { ac, el, song, bus, an, anL, anR, freq: new Uint8Array(an.frequencyBinCount) };
+}
+
+/* ================= AUDIO FEATURES (read-only, never alters audio) ================= */
+const F = { bass:0, mid:0, high:0, bassN:0, midN:0, highN:0, trans:0, mxB:0.1, mxM:0.1, mxH:0.1, prevB:0, prevM:0,
+            bShort:0, bLong:0, energy:0 };
+function band(a, i0, i1){ let s = 0; for (let i = i0; i < i1; i++) s += a[i]; return s / ((i1 - i0) * 255); }
+function analyse(){
+  const fr = A.freq; A.an.getByteFrequencyData(fr);
+  const b = band(fr, 1, 5), m = band(fr, 6, 45), h = band(fr, 85, 255);
+  F.bass = F.bass*0.55 + b*0.45; F.mid = F.mid*0.7 + m*0.3; F.high = F.high*0.7 + h*0.3;
+  F.mxB = Math.max(F.bass, F.mxB*0.998); F.mxM = Math.max(F.mid, F.mxM*0.998); F.mxH = Math.max(F.high, F.mxH*0.998);
+  F.bassN = clamp(F.bass/Math.max(F.mxB,0.08),0,1); F.midN = clamp(F.mid/Math.max(F.mxM,0.06),0,1); F.highN = clamp(F.high/Math.max(F.mxH,0.04),0,1);
+  const flux = Math.max(0, b - F.prevB) * 3 + Math.max(0, m - F.prevM) * 1.5; F.prevB = b; F.prevM = m;
+  F.trans = Math.max(F.trans * 0.82, clamp(flux * 4, 0, 1));
+  F.bShort = F.bShort*0.85 + b*0.15; F.bLong = F.bLong*0.995 + b*0.005;
+  F.energy = F.energy*0.9 + (F.bassN*0.5 + F.midN*0.35 + F.highN*0.15)*0.1;
+}
+
+/* ================= CINEMATIC DIRECTOR ================= */
+const D = { drops:[], auto:false, syncIdx:1, inten:1, phase:'DORMANCY', dropDt:-1, lastDropIdx:-1, conv:0, core:0,
+  light:0.62, lightT:0.62, desync:0.25, gy:0, vy:0, cam:[0,0,0], shake:[0,0], shock:[0,0], expl:1, sync:false,
+  flashT:[], autoCool:0, prevSongT:0 };
+function parseDrops(s){
+  return s.split(/[,;\s]+/).filter(Boolean).map(x => {
+    if (x.includes(':')){ const [m, sec] = x.split(':'); return (+m)*60 + (+sec); } return +x;
+  }).filter(v => isFinite(v) && v > 0).sort((a, b) => a - b);
+}
+const ACC = 14;                                  // seconds of accumulation before a cued drop
+function resetDirector(why){
+  if (D.auto) D.drops = [];
+  D.lastDropIdx = -1; D.gy = 0; D.vy = 0; D.conv = 0; D.core = 0; D.desync = 0.25; D.sync = false; D.autoCool = 0;
+  ring.length = 0; ringPos = 0;
+  log('director reset (' + why + ')');
+}
+function direct(now, dt){
+  const songT = A.el.currentTime;
+  if (songT < D.prevSongT - 1) resetDirector('song looped/restarted');
+  D.prevSongT = songT;
+  // auto-detection (only when no cues): realtime, therefore no anticipation
+  if (D.auto && songT > 15 && now > D.autoCool && F.bLong > 0.05 && F.bShort > F.bLong * 1.9){
+    D.drops.push(songT - 0.05); D.autoCool = now + 20000; log('auto drop detected @ ' + fmt(songT));
+  }
+  let P = -1, N = -1;
+  for (let i = 0; i < D.drops.length; i++){ if (D.drops[i] <= songT) P = i; else { N = i; break; } }
+  const dropDt = P >= 0 ? songT - D.drops[P] : -1;
+  const acc = (N >= 0 && !D.auto) ? clamp(1 - (D.drops[N] - songT) / Math.min(ACC, D.drops[N]*0.6), 0, 1) : 0;
+  // drop crossing -> gravity reversal impulse (velocity only: no teleport)
+  if (P !== D.lastDropIdx){
+    if (P > D.lastDropIdx && dropDt >= 0 && dropDt < 1.0){
+      D.sync = (D.syncIdx === P + 1);
+      if (D.sync) D.desync = 0;                 // SYNC moment: all layers align on the same frame
+      D.expl = D.inten * (D.sync ? 1 : 0.72);
+      D.vy += 3.0 * D.inten;
+      log('COLLAPSE · drop ' + (P+1) + (D.sync ? ' · SYNC moment' : ''));
+    }
+    D.lastDropIdx = P;
+  }
+  let phase = 'DORMANCY';
+  if (dropDt >= 0 && dropDt < 1.6) phase = 'COLLAPSE';
+  else if (dropDt >= 1.6 && dropDt < 8) phase = 'AFTERMATH';
+  else if (dropDt >= 8 && dropDt < 20) phase = 'RECONSTRUCTION';
+  if (acc > 0 && !(dropDt >= 0 && dropDt < 8)) phase = 'ACCUMULATION';
+  D.phase = phase; D.dropDt = dropDt;
+
+  // targets per phase
+  let convT = 0, coreT = 0, lightT = 0.62, desT = 0.25, gyT = 0, k = 0.6;
+  const a = acc*acc*(3-2*acc);
+  if (phase === 'ACCUMULATION'){ convT = a; coreT = a; lightT = lerp(0.62, 0.3, a); desT = lerp(0.25, 1.0, a); gyT = -0.7*a; k = 0.8; }
+  else if (phase === 'COLLAPSE'){ convT = 0; coreT = 0.2; lightT = 0.95; desT = D.sync ? 0 : 0.5; k = 0.05; }
+  else if (phase === 'AFTERMATH'){ coreT = 0.05; lightT = lerp(0.9, 0.65, (dropDt-1.6)/6.4); desT = D.sync ? lerp(0, 0.35, clamp((dropDt-2.5)/4,0,1)) : 0.45; k = 0.15; }
+  else if (phase === 'RECONSTRUCTION'){ lightT = 0.62; desT = 0.3; k = 0.5; }
+  lightT += 0.12 * F.bassN * (phase === 'ACCUMULATION' ? 0.4 : 1);
+  // smoothing (motion with weight)
+  D.conv = lerp(D.conv, convT, 1 - Math.exp(-dt * (convT > D.conv ? 0.9 : 0.5)));
+  D.core = lerp(D.core, coreT, 1 - Math.exp(-dt * 1.5));
+  D.desync = lerp(D.desync, desT, 1 - Math.exp(-dt * (desT < D.desync ? 6 : 0.8)));
+  // light with photosensitivity guard: rise rate limited, <=3 rapid rises per second
+  const nowS = now/1000; D.flashT = D.flashT.filter(x => nowS - x < 1);
+  const up = lightT - D.light;
+  let maxUp = (phase === 'COLLAPSE' && dropDt < 0.15) ? 6 : 1.6;
+  if (D.flashT.length >= 3) maxUp = 0.5;
+  if (up > 0.15 && maxUp > 2) D.flashT.push(nowS);
+  D.light = up > 0 ? D.light + Math.min(up, maxUp*dt) : lerp(D.light, lightT, 1 - Math.exp(-dt*1.2));
+  // gravity: one scalar, integrated (continuous momentum)
+  const acc2 = -k * (D.gy - gyT) - 0.9 * D.vy;
+  D.vy += acc2 * dt; D.gy += D.vy * dt;
+  // camera: slow drift, push-in during accumulation, damped shake after impact (<=1.5% frame, <=0.8 s)
+  const ts = now/1000;
+  D.cam[0] = Math.sin(ts*0.05)*0.35; D.cam[1] = Math.cos(ts*0.037)*0.22;
+  D.cam[2] = lerp(D.cam[2], 1.3*a - (phase === 'AFTERMATH' ? 0.6 : 0), 1 - Math.exp(-dt*0.7));
+  const sh = (dropDt >= 0 && dropDt < 0.8) ? Math.min(0.015, 0.015 * D.inten) * Math.exp(-dropDt*5) : 0;
+  let sx = sh * (Math.sin(ts*71.0) + Math.sin(ts*43.7)*0.6), sy = sh * (Math.cos(ts*67.3) + Math.sin(ts*37.1)*0.6);
+  const SHAKE_MAX = 0.015, mag = Math.hypot(sx, sy);     // clamp the FINAL displacement, not the components
+  if (mag > SHAKE_MAX){ sx *= SHAKE_MAX/mag; sy *= SHAKE_MAX/mag; }
+  D.shake[0] = sx; D.shake[1] = sy;
+  D.shock[0] = (dropDt >= 0 && dropDt < 1.8) ? dropDt * 0.9 : 0;
+  D.shock[1] = (dropDt >= 0 && dropDt < 1.8) ? (1 - dropDt/1.8) * 0.035 * Math.min(D.inten, 1.2) : 0;
+}
+
+/* Temporal desync: ring buffer of director state; each layer reads it with its own delay */
+const RING = 64, ring = []; let ringPos = 0;
+function pushRing(){ ring[ringPos % RING] = { dropDt: D.dropDt, gy: D.gy, conv: D.conv, energy: F.energy, trans: F.trans, high: F.highN };
+  ringPos++; }
+function readRing(delayFrames){ const n = Math.min(delayFrames|0, Math.min(ringPos, RING) - 1);
+  return ring[(ringPos - 1 - Math.max(0, n) + RING*4) % RING]; }
+
+/* ================= WEBGL2 RENDERER (disposable) ================= */
+const TIERS = [ { name:'LOW',    scale:0.5,  dust:2048,  shards:50  },
+                { name:'MEDIUM', scale:0.6,  dust:4096,  shards:75  },
+                { name:'HIGH',   scale:0.75, dust:8192,  shards:100 },
+                { name:'ULTRA',  scale:0.75, dust:16384, shards:130 } ];
+const MAX_DUST = 16384, MAX_SHARDS = 260;
+let qMode = 'auto', tier = 1, G = null, glOK = false, glFatal = false, glErrRun = 0, disposing = false, lastGlErr = '-';
+const ftimes = new Float32Array(120); let fpos = 0, jankWin = 0, cleanWin = 0;
+
+const VS_BG = `#version 300 es
+void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position = vec4(p*2.0-1.0,0.0,1.0); }`;
+const FS_BG = `#version 300 es
+precision highp float;
+uniform sampler2D uArt, uNoise; uniform vec2 uRes, uCam; uniform vec3 uShock;
+uniform float uTime, uLight, uCore, uZoom, uDistort, uMat, uArtAspect;
+out vec4 o;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; float sa = uRes.x/uRes.y;
+  vec2 p = uv - 0.5; p.x *= sa; float d = length(p);
+  float ring = exp(-pow((d - uShock.x)/0.06, 2.0)) * uShock.y;
+  vec2 dir = d > 1e-4 ? p/d : vec2(0.0);
+  vec2 q = uv - dir * ring * vec2(1.0/sa, 1.0);
+  vec2 n = texture(uNoise, q*1.3 + vec2(uTime*0.004, uTime*0.003)).rg - 0.5;
+  q += n * (0.003 + uDistort*0.012);
+  float crack = 0.0;
+  if (uMat > 0.5){
+    vec2 g = q*vec2(9.0,5.0); vec2 c = floor(g); vec2 f = fract(g);
+    q += (vec2(hash(c+1.3), hash(c+7.1)) - 0.5) * uDistort * 0.045;
+    float e = min(min(f.x,1.0-f.x), min(f.y,1.0-f.y));
+    crack = (1.0 - smoothstep(0.0, 0.025, e)) * (0.1 + uDistort*0.8);
+  }
+  vec2 a = (q - 0.5)/uZoom + 0.5 + uCam*0.012;
+  if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
+  float ca = uDistort*0.003;
+  vec3 col = vec3(texture(uArt, a+vec2(ca,0.0)).r, texture(uArt, a).g, texture(uArt, a-vec2(ca,0.0)).b);
+  float l = dot(col, vec3(0.299,0.587,0.114));
+  col = mix(vec3(l), col, 0.62) * uLight;
+  col += vec3(0.95,0.78,0.48) * smoothstep(0.55,1.0,l) * 0.07 * uLight;
+  col += vec3(1.0,0.82,0.52) * uCore * exp(-d*d*10.0) * 0.5;
+  col += vec3(1.0,0.86,0.62) * ring * 2.4;
+  col += vec3(0.85,0.8,0.7) * crack * uLight;
+  col *= mix(0.3, 1.0, 1.0 - smoothstep(0.2, 1.15, d));
+  col = mix(col, vec3(0.018,0.016,0.022), 0.22);
+  o = vec4(col, 1.0);
+}`;
+const PROF = `float prof(float x){ return x <= 0.0 ? 0.0 : (1.0-exp(-5.0*x))*exp(-0.18*x); }`;
+const VS_SH = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed; layout(location=2) in float aSize;
+uniform float uTime, uDropDt, uGrav, uConv, uExpl, uSpin, uTan, uAspect; uniform vec3 uCamPos; uniform vec2 uShake;
+out vec2 vLc; out float vDepth; out vec4 vSeed; out vec2 vTilt; out float vHit;
+${PROF}
+void main(){
+  vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID>>1) & 1))*2.0 - 1.0;
+  vec3 p = aHome; float t = uTime;
+  p.x += sin(t*0.07*(0.5+aSeed.x) + aSeed.y*6.283)*0.18;
+  p.y += cos(t*0.06*(0.5+aSeed.y) + aSeed.z*6.283)*0.14;
+  float c = uConv*(0.6+0.4*aSeed.x);
+  p.xy *= mix(1.0, 0.35, c); p.z = mix(p.z, 7.0+(aSeed.w-0.5)*3.0, c*0.7);
+  float pr = prof(uDropDt - aSeed.z*0.18);
+  vec3 dir = normalize(vec3(aHome.x, aHome.y, (aHome.z-7.0)*0.6) + (aSeed.xyz-0.5)*0.6);
+  p += dir * pr * (2.5+aSeed.y*3.5) * uExpl;
+  p.y += uGrav * (0.6+aSeed.w*0.8);
+  vec3 v = p - uCamPos; float z = max(v.z, 0.6);
+  float ang = aSeed.x*6.283 + t*uSpin*(0.2+aSeed.y) + pr*aSeed.z*7.0;
+  mat2 R = mat2(cos(ang), -sin(ang), sin(ang), cos(ang));
+  // shards never fill the lens
+  vec2 sp = (v.xy + R*(corner*aSize*smoothstep(1.0, 2.2, z))) / (z*uTan);
+  sp.x /= uAspect;
+  sp += uShake;
+  gl_Position = vec4(sp, clamp((z-1.0)/16.0, 0.0, 1.0)*2.0-1.0, 1.0);
+  vLc = corner; vDepth = z; vSeed = aSeed; vTilt = vec2(sin(ang*0.7+t*0.3), cos(ang*0.5))*0.6; vHit = pr;
+}`;
+const FS_SH = `#version 300 es
+precision highp float;
+in vec2 vLc; in float vDepth; in vec4 vSeed; in vec2 vTilt; in float vHit;
+uniform float uLight, uCore, uMat, uEnergy; out vec4 o;
+void main(){
+  float m = 1.0;
+  for (int k = 0; k < 5; k++){
+    float a = vSeed[k%4]*6.283 + float(k)*1.2566;
+    float r = 0.55 + 0.4*fract(vSeed[(k+1)%4]*7.13 + float(k)*0.37);
+    m = min(m, r - dot(vLc, vec2(cos(a), sin(a))));
+  }
+  if (m < 0.0) discard;
+  vec3 N = normalize(vec3(vLc*0.5 + vTilt, 1.0));
+  vec3 L = normalize(vec3(0.5, 0.6, 0.6));
+  vec3 gold = vec3(1.0, 0.8, 0.48);
+  vec3 base = uMat > 0.5 ? vec3(0.05,0.06,0.07) : vec3(0.024,0.023,0.028);
+  float diff = max(dot(N, L), 0.0);
+  float spec = pow(max(dot(reflect(-L, N), vec3(0.0,0.0,1.0)), 0.0), uMat > 0.5 ? 60.0 : 24.0);
+  float rim = 1.0 - smoothstep(0.0, 0.08, m);
+  float sheen = 0.5 + 0.5*sin(vLc.x*3.1 + vLc.y*2.3 + vSeed.w*12.0);
+  base *= 1.0 + 1.6*sheen*(0.3 + uLight);
+  vec3 col = base*(0.4+diff) + gold*spec*(0.45+uLight)*0.85
+           + gold*rim*(0.12 + 0.55*uCore + 0.45*vHit + 0.25*uEnergy);
+  col = mix(col, vec3(0.03,0.027,0.034), smoothstep(3.0, 15.0, vDepth)*0.85);
+  o = vec4(col, 1.0);
+}`;
+const VS_DU = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed;
+uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uPointScale, uHigh, uTrans, uEnergy;
+uniform vec3 uCamPos; uniform vec2 uShake;
+out float vA; out float vWarm;
+${PROF}
+void main(){
+  vec3 p = aHome; float t = uTime;
+  p.x += sin(t*0.11*(0.3+aSeed.x) + aSeed.y*6.283)*0.35;
+  p.y += cos(t*0.09*(0.3+aSeed.y) + aSeed.z*6.283)*0.3;
+  float c = uConv*(0.5+0.5*aSeed.x);
+  p.xy *= mix(1.0, 0.12, c); p.z = mix(p.z, 7.0, c*0.8);
+  float pr = prof(uDropDt - aSeed.z*0.1);
+  vec3 dir = normalize(vec3(aHome.xy, (aHome.z-7.0)*0.5) + (aSeed.xyz-0.5));
+  p += dir * pr * (4.0+aSeed.w*6.0) * uExpl;
+  p.y += uGrav * (1.0+aSeed.w);
+  vec3 v = p - uCamPos; float z = max(v.z, 0.5);
+  vec2 sp = v.xy/(z*uTan); sp.x /= uAspect; sp += uShake;
+  gl_Position = vec4(sp, clamp((z-1.0)/16.0, 0.0, 1.0)*2.0-1.0, 1.0);
+  gl_PointSize = clamp(uPointScale*(0.5+aSeed.w)/z, 1.0, 7.0);
+  float fog = (1.0 - smoothstep(4.0, 16.0, z)) * smoothstep(1.2, 3.2, z);   // no blobs on the lens
+  vA = min(0.7, 0.10 + 0.35*uHigh*aSeed.x + 0.5*uTrans*step(0.75, aSeed.y) + 0.7*pr + 0.45*c + 0.15*uEnergy) * fog;
+  vWarm = aSeed.z;
+}`;
+const FS_DU = `#version 300 es
+precision highp float;
+in float vA; in float vWarm; uniform float uLight; out vec4 o;
+void main(){
+  vec2 q = gl_PointCoord*2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
+  float a = (1.0 - r); a *= a;
+  vec3 col = mix(vec3(0.82,0.82,0.88), vec3(1.0,0.79,0.44), step(0.35, vWarm));
+  o = vec4(col * a * vA * (0.55 + 0.45*uLight), 1.0);
+}`;
+
+function compile(gl, type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
+  return s;
+}
+function program(gl, vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+let seedData = null;                              // geometry is generated once and survives context loss
+function makeSeeds(){
+  const sh = new Float32Array(MAX_SHARDS * 8), du = new Float32Array(MAX_DUST * 7), tn = 0.55, asp = 16/9;
+  for (let i = 0; i < MAX_SHARDS; i++){
+    const z = rand(4, 14), o = i*8;
+    let nx, ny; do { nx = rand(-1, 1); ny = rand(-1, 1); } while (Math.hypot(nx*1.6, ny) < 0.55);   // keep the central void clear
+    sh[o] = nx*z*tn*asp*1.05; sh[o+1] = ny*z*tn*1.05; sh[o+2] = z;
+    sh[o+3] = Math.random(); sh[o+4] = Math.random(); sh[o+5] = Math.random(); sh[o+6] = Math.random();
+    sh[o+7] = rand(0.06, 0.24) * (0.7 + z/20);
+  }
+  for (let i = 0; i < MAX_DUST; i++){
+    const z = rand(2, 16), o = i*7;
+    du[o] = rand(-1, 1)*z*tn*asp*1.2; du[o+1] = rand(-1, 1)*z*tn*1.2; du[o+2] = z;
+    du[o+3] = Math.random(); du[o+4] = Math.random(); du[o+5] = Math.random(); du[o+6] = Math.random();
+  }
+  seedData = { sh, du };
+}
+function noiseTexData(){
+  const N = 256, raw = new Float32Array(N*N*2), out = new Uint8Array(N*N*4);
+  for (let i = 0; i < raw.length; i++) raw[i] = Math.random();
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){           // cheap blur -> smooth noise
+    for (let c = 0; c < 2; c++){
+      let s = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+        s += raw[(((y+dy+N)%N)*N + ((x+dx+N)%N))*2 + c];
+      out[(y*N+x)*4 + c] = Math.round(clamp((s/25 - 0.5)*3 + 0.5, 0, 1) * 255);
+    }
+    out[(y*N+x)*4+3] = 255;
+  }
+  return out;
+}
+let noiseBytes = null;
+function initGL(){
+  const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:true, powerPreference:'high-performance', preserveDrawingBuffer:false });
+  if (!gl) throw new Error('WebGL2 not available');
+  if (!seedData) makeSeeds();
+  if (!noiseBytes) noiseBytes = noiseTexData();
+  const bg = program(gl, VS_BG, FS_BG), shd = program(gl, VS_SH, FS_SH), dus = program(gl, VS_DU, FS_DU);
+  const vaoBG = gl.createVertexArray();
+  const vaoSh = gl.createVertexArray(); gl.bindVertexArray(vaoSh);
+  const bSh = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bSh); gl.bufferData(gl.ARRAY_BUFFER, seedData.sh, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);  gl.vertexAttribDivisor(0, 1);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12); gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28); gl.vertexAttribDivisor(2, 1);
+  const vaoDu = gl.createVertexArray(); gl.bindVertexArray(vaoDu);
+  const bDu = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bDu); gl.bufferData(gl.ARRAY_BUFFER, seedData.du, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+  gl.bindVertexArray(null);
+  const tNoise = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tNoise);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noiseBytes);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  const tArt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tArt);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  let artAspect = 16/9;
+  if (artImg){ gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, artImg); artAspect = artImg.naturalWidth / artImg.naturalHeight; }
+  else {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 144; const g = c.getContext('2d');
+    const gr = g.createRadialGradient(128, 60, 5, 128, 72, 160); gr.addColorStop(0, '#3a2c18'); gr.addColorStop(0.5, '#120f0c'); gr.addColorStop(1, '#030304');
+    g.fillStyle = gr; g.fillRect(0, 0, 256, 144); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  }
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  G = { gl, bg, shd, dus, vaoBG, vaoSh, vaoDu, tNoise, tArt, artAspect, lose: gl.getExtension('WEBGL_lose_context') };
+  glOK = true; glErrRun = 0; sizeCanvas(true);
+}
+function sizeCanvas(force){
+  const r = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1, s = TIERS[tier].scale;
+  const w = Math.max(16, Math.round(r.width * dpr * s)), h = Math.max(9, Math.round(r.height * dpr * s));
+  if (force || cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }
+}
+function render(now){
+  const gl = G.gl, W = cv.width, H = cv.height, t = now/1000, asp = W/H, tn = 0.55;
+  const nS = TIERS[tier].shards, nD = TIERS[tier].dust;
+  const dS = Math.round(D.desync * 8), dD = Math.round(D.desync * 15);       // temporal desync per layer (frames)
+  const rB = readRing(0), rS = readRing(dS), rD = readRing(dD);
+  const cam = [D.cam[0], D.cam[1], D.cam[2]];
+  gl.viewport(0, 0, W, H);
+  // 1) background: artwork + material + core light + shockwave
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  gl.useProgram(G.bg.p); gl.bindVertexArray(G.vaoBG);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tArt); gl.uniform1i(G.bg.u.uArt, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tNoise); gl.uniform1i(G.bg.u.uNoise, 1);
+  gl.uniform2f(G.bg.u.uRes, W, H); gl.uniform2f(G.bg.u.uCam, cam[0] + D.shake[0]*30, cam[1] + D.shake[1]*30);
+  gl.uniform3f(G.bg.u.uShock, D.shock[0], D.shock[1], 0);
+  gl.uniform1f(G.bg.u.uTime, t); gl.uniform1f(G.bg.u.uLight, D.light); gl.uniform1f(G.bg.u.uCore, D.core);
+  gl.uniform1f(G.bg.u.uZoom, 1.06 + 0.035*D.conv + 0.01*rB.energy); gl.uniform1f(G.bg.u.uMat, +$('mat').value);
+  gl.uniform1f(G.bg.u.uDistort, (D.dropDt >= 0 && D.dropDt < 2.5) ? (1 - D.dropDt/2.5) * Math.min(D.inten, 1.2) : 0.0);
+  gl.uniform1f(G.bg.u.uArtAspect, G.artAspect);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // 2) obsidian fragments (opaque, depth tested)
+  gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.useProgram(G.shd.p); gl.bindVertexArray(G.vaoSh); const u = G.shd.u;
+  gl.uniform1f(u.uTime, t); gl.uniform1f(u.uDropDt, rS.dropDt); gl.uniform1f(u.uGrav, rS.gy); gl.uniform1f(u.uConv, rS.conv);
+  gl.uniform1f(u.uExpl, D.expl); gl.uniform1f(u.uSpin, 0.15 + 0.35*F.midN); gl.uniform1f(u.uTan, tn); gl.uniform1f(u.uAspect, asp);
+  gl.uniform3f(u.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(u.uShake, D.shake[0], D.shake[1]);
+  gl.uniform1f(u.uLight, D.light); gl.uniform1f(u.uCore, D.core); gl.uniform1f(u.uMat, +$('mat').value); gl.uniform1f(u.uEnergy, rS.energy);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nS);
+  // 3) dust (additive, depth-read only)
+  gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(G.dus.p); gl.bindVertexArray(G.vaoDu); const v = G.dus.u;
+  gl.uniform1f(v.uTime, t); gl.uniform1f(v.uDropDt, rD.dropDt); gl.uniform1f(v.uGrav, rD.gy); gl.uniform1f(v.uConv, rD.conv);
+  gl.uniform1f(v.uExpl, D.expl); gl.uniform1f(v.uTan, tn); gl.uniform1f(v.uAspect, asp);
+  gl.uniform1f(v.uPointScale, 11 * H / 810); gl.uniform1f(v.uHigh, rD.high); gl.uniform1f(v.uTrans, rD.trans); gl.uniform1f(v.uEnergy, rD.energy);
+  gl.uniform1f(v.uLight, D.light); gl.uniform3f(v.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(v.uShake, D.shake[0], D.shake[1]);
+  gl.drawArrays(gl.POINTS, 0, nD);
+  gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+}
+
+/* static cinematic fallback (no WebGL): darkened artwork with slow drift */
+function useFallback(on, why){
+  $('fallback').hidden = !on; cv.style.visibility = on ? 'hidden' : 'visible';
+  if (on && why) log('visual fallback: ' + why);
+}
+function fallbackFrame(now){
+  const p = now/1000;
+  $('fallback').style.transform = 'translate3d(' + (Math.sin(p*0.03)*1.2).toFixed(3) + '%,' + (Math.cos(p*0.02)*0.9).toFixed(3) + '%,0) scale(' + (1.05 + 0.02*D.conv).toFixed(4) + ')';
+}
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); glOK = false; if (disposing) return; st.glLost++; useFallback(true, 'WebGL context lost (unexpected)'); });
+cv.addEventListener('webglcontextrestored', () => {
+  try { initGL(); st.glRestored++; useFallback(false); log('WebGL context restored'); }
+  catch(e){ glFatal = true; log('restore failed: ' + e.message); }
+});
+
+/* ================= LOOP (single scheduler) ================= */
+function tick(now){
+  raf = requestAnimationFrame(tick);
+  st.ticks++;
+  if (!last){ last = now; return; }
+  const dtms = now - last;
+  if (dtms < FRAME - 3) return;
+  last = now; st.frames++;
+  ftimes[fpos++ % 120] = dtms;
+  if (dtms > st.worst && st.frames > 30) st.worst = dtms;
+  if (dtms > 50){ st.late++; jankWin++; }
+  const dt = Math.min(dtms, 100) / 1000;
+  try { analyse(); direct(now, dt); pushRing(); }
+  catch(e){ st.glErrors++; log('director error: ' + e.message); }
+  if (glOK && !glFatal){
+    try {
+      render(now); glErrRun = 0;
+      // sampled GL error flags: diagnostics mode only, once per ~2 s (getError can force a GPU sync)
+      if (!$('hud').hidden && st.frames % 60 === 0){
+        const e = G.gl.getError();
+        if (e !== G.gl.NO_ERROR){ st.glFlags++; lastGlErr = '0x' + e.toString(16); log('GL error flag ' + lastGlErr); }
+      }
+    }
+    catch(e){ st.glErrors++; if (++glErrRun > 5){ glFatal = true; useFallback(true, 'render errors: ' + e.message); } }
+  } else fallbackFrame(now);
+}
+function adapt(){
+  if (!running || qMode !== 'auto' || !glOK) { jankWin = 0; return; }
+  const arr = Array.from(ftimes).filter(x => x > 0).sort((a, b) => a - b);
+  const p95 = arr.length ? arr[Math.floor(arr.length*0.95)] : 33;
+  if ((jankWin >= 4 || p95 > 42) && tier > 0){ tier--; sizeCanvas(); log('quality down -> ' + TIERS[tier].name + ' (p95 ' + p95.toFixed(0) + ' ms)'); cleanWin = 0; }
+  else if (jankWin === 0 && p95 < 36){ if (++cleanWin >= 5 && tier < 3){ tier++; sizeCanvas(); log('quality up -> ' + TIERS[tier].name); cleanWin = 0; } }
+  else cleanWin = 0;
+  jankWin = 0;
+}
+
+/* ================= DIAGNOSTICS ================= */
+function hud(){
+  if (!running) return;
+  const now = performance.now(), secs = (now - (st.prevT || now))/1000 || 1;
+  st.fps = Math.round((st.frames - st.prevF)/secs); st.prevF = st.frames; st.prevT = now;
+  if ($('hud').hidden) return;
+  const arr = Array.from(ftimes).filter(x => x > 0).sort((a, b) => a - b);
+  const q = k => arr.length ? arr[Math.min(arr.length-1, Math.floor(arr.length*k))].toFixed(0) : '-';
+  const el = A.el, T = TIERS[tier];
+  const nxt = D.drops.find(x => x > el.currentTime);
+  $('hud').textContent =
+    'DESYNC LAB · GRAVITY COLLAPSE v0.2.1   elapsed ' + fmt((now-t0)/1000) + '\n' +
+    'render ' + st.fps + ' fps · frame p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' / max ' + q(1) + ' ms · late(>50ms) ' + st.late + ' · worst ' + st.worst.toFixed(0) + '\n' +
+    'quality ' + (qMode === 'auto' ? 'AUTO ' : 'FIXED ') + T.name + ' · scale x' + T.scale + ' · canvas ' + cv.width + 'x' + cv.height + ' · dust ' + T.dust + ' · shards ' + T.shards + '\n' +
+    'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · gl errors ' + st.glErrors + ' · gl flags ' + st.glFlags + ' (last ' + lastGlErr + ')' +
+    (performance.memory ? ' · JS heap ' + (performance.memory.usedJSHeapSize/1048576).toFixed(0) + ' MB' : '') + '\n' +
+    'director ' + D.phase + (D.sync && D.dropDt >= 0 && D.dropDt < 4 ? ' · SYNC' : '') + ' · desync ' + D.desync.toFixed(2) +
+    ' · conv ' + D.conv.toFixed(2) + ' · light ' + D.light.toFixed(2) + ' · grav ' + D.gy.toFixed(2) +
+    ' · next drop ' + (nxt !== undefined ? fmt(nxt) : (D.auto ? 'auto' : '-')) + '\n' +
+    'audio ' + A.ac.state + ' · ' + A.ac.sampleRate + ' Hz · track ' + fmt(el.currentTime) + ' / ' + (isFinite(el.duration) ? fmt(el.duration) : '?') +
+    ' · buffering ' + st.stalls + ' · sys-pauses ' + st.sysPause + ' · engine-recover ' + st.ctxRecover + ' · errors ' + st.errors + '\n' +
+    'bass ' + F.bassN.toFixed(2) + ' mid ' + F.midN.toFixed(2) + ' high ' + F.highN.toFixed(2) + ' trans ' + F.trans.toFixed(2) +
+    ' · wake ' + (wakeHeld() ? 'ON' : 'off') + ' (' + wakePerm + ') · fullscreen ' + (document.fullscreenElement ? 'yes' : 'no') + '\n' +
+    '--- log ---\n' + logLines.join('\n');
+}
+
+/* ================= WAKE LOCK (A2.1 single-slot logic, compact) ================= */
+let wake = null, wakePerm = 'n/a', wakeSlot = 0, wakeBusy = false, wakeRetry = 0, lastTap = 0;
+if (navigator.permissions && navigator.permissions.query)
+  navigator.permissions.query({ name:'screen-wake-lock' }).then(r => { wakePerm = r.state; r.onchange = () => { wakePerm = r.state; if (running && r.state !== 'denied') wakeSoon(200); }; }).catch(() => { wakePerm = 'not queryable'; });
+function wakeHeld(){ return !!(wake && !wake.released); }
+function wakeSoon(ms){ if (wakeSlot) clearTimeout(wakeSlot); wakeSlot = setTimeout(() => { wakeSlot = 0; lockWake(); }, ms); }
+async function lockWake(){
+  if (!running || wakeBusy || wakeHeld() || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  wakeBusy = true;
+  try { wake = await navigator.wakeLock.request('screen'); wakeRetry = 0;
+    wake.addEventListener('release', () => { if (running && document.visibilityState === 'visible') wakeSoon(300); }); }
+  catch(e){ log('wake lock failed: ' + e.name); if (wakePerm !== 'denied' && running) wakeSoon(Math.min(30000, 1000 * 2 ** Math.min(wakeRetry++, 5))); }
+  finally { wakeBusy = false; }
+}
+document.addEventListener('pointerdown', () => { if (running && !wakeHeld() && performance.now() - lastTap > 15000){ lastTap = performance.now(); lockWake(); } }, true);
+document.addEventListener('visibilitychange', () => {
+  if (!running) return;
+  if (document.visibilityState === 'visible'){ log('back in foreground'); A.ac.resume().catch(()=>{}); last = 0; if (wakePerm !== 'denied') wakeSoon(500); }
+  else { st.bg++; log('Chrome went to background (visuals frozen)'); }
+});
+document.addEventListener('fullscreenchange', () => {
+  if (running && showMode === 'show' && !document.fullscreenElement){ st.fsLost++; log('fullscreen lost'); $('refs').hidden = false; }
+  else $('refs').hidden = true;
+});
+async function goFullscreen(){
+  try { await document.documentElement.requestFullscreen({ navigationUI:'hide' }); } catch(e){ log('fullscreen refused: ' + e.name); }
+  try { await screen.orientation.lock('landscape'); } catch(e){}
+}
+$('refs').onclick = goFullscreen;
+
+/* ================= START / STOP ================= */
+function loadImage(file){
+  return new Promise(res => { const u = URL.createObjectURL(file), im = new Image();
+    im.onload = () => res({ u, im }); im.onerror = () => { URL.revokeObjectURL(u); res(null); }; im.src = u; });
+}
+async function begin(mode){
+  const f = $('song').files[0], imf = $('img').files[0];
+  setMsg('');
+  if (!f){ setMsg('Choose a song first.'); return; }
+  showMode = mode; $('start').disabled = $('preview').disabled = true;
+  if (mode === 'show') await goFullscreen();
+  try { A = buildAudio($('loop').checked); }
+  catch(e){ setMsg('Audio engine could not start: ' + e.message); $('start').disabled = $('preview').disabled = false; return; }
+  const u = URL.createObjectURL(f); urls.push(u); A.el.src = u;
+  // AUDIO FIRST — visuals are optional
+  try { await A.ac.resume(); await A.el.play(); }
+  catch(e){
+    setMsg('Playback failed - ' + (e.name === 'NotSupportedError' ? 'format not supported.' : e.name + ': ' + e.message));
+    try { await A.ac.close(); } catch(_){}
+    A = null; urls.forEach(x => URL.revokeObjectURL(x)); urls = [];
+    if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    $('start').disabled = $('preview').disabled = false; return;
+  }
+  running = true; userStop = false; last = 0; t0 = performance.now(); st.prevT = t0; logLines.length = 0;
+  log('show started · ' + f.name + ' · ' + (f.size/1048576).toFixed(1) + ' MB');
+  if (imf){ const r = await loadImage(imf); if (r){ urls.push(r.u); artImg = r.im; $('fallback').style.backgroundImage = 'url("' + r.u + '")'; } }
+  D.drops = parseDrops($('drops').value); D.auto = D.drops.length === 0; D.syncIdx = +$('sync').value; D.inten = +$('inten').value;
+  log(D.auto ? 'drops: auto-detect (no anticipation)' : 'drops: ' + D.drops.map(fmt).join(', '));
+  qMode = $('qual').value; tier = qMode === 'auto' ? 1 : +qMode; $('bQual').textContent = 'Quality: ' + (qMode === 'auto' ? 'Auto' : TIERS[tier].name);
+  try { initGL(); useFallback(false); log('WebGL2 renderer ready'); }
+  catch(e){ glFatal = true; useFallback(true, e.message); }
+  $('title').textContent = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ');
+  $('setup').hidden = true; $('fade').classList.add('out');
+  if (mode === 'preview') $('hud').hidden = false;
+  setTimeout(() => $('title').classList.add('on'), 1500);
+  setTimeout(() => $('title').classList.remove('on'), 13000);
+  lockWake();
+  timers.push(setInterval(adapt, 3000), setInterval(hud, 1000), setInterval(() => { if (glOK) sizeCanvas(); }, 2000));
+  raf = requestAnimationFrame(tick);
+}
+$('preview').onclick = () => begin('preview');
+$('start').onclick = () => begin('show');
+
+async function stopShow(reason){
+  if (!running) return;
+  userStop = true; $('ctl').hidden = true;
+  $('fade').classList.remove('out');
+  try { A.song.gain.setTargetAtTime(0, A.ac.currentTime, 0.3); } catch(e){}
+  await new Promise(r => setTimeout(r, 1500));
+  running = false;
+  if (wakeSlot) clearTimeout(wakeSlot); wakeSlot = 0;
+  cancelAnimationFrame(raf); timers.forEach(clearInterval); timers = [];
+  const dur = (performance.now() - t0)/1000, el = A.el;
+  el.pause(); el.removeAttribute('src'); el.load();
+  try { await A.ac.close(); } catch(e){}
+  // dispose visuals
+  disposing = true;                              // intentional: not counted as a context loss
+  try { if (G && G.lose && glOK) G.lose.loseContext(); } catch(e){}
+  G = null; glOK = false;
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+  try { if (wake) await wake.release(); } catch(e){} wake = null;
+  try { if (document.fullscreenElement) await document.exitFullscreen(); } catch(e){}
+  const arr = Array.from(ftimes).filter(x => x > 0).sort((a, b) => a - b);
+  const q = k => arr.length ? arr[Math.min(arr.length-1, Math.floor(arr.length*k))].toFixed(0) : '-';
+  $('report').hidden = false;
+  $('report').textContent =
+    'GRAVITY COLLAPSE v0.2.1 · TEST REPORT (' + reason + ')\n' +
+    'duration ' + fmt(dur) + ' · avg ' + (st.frames/dur).toFixed(1) + ' fps · frame p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · worst ' + st.worst.toFixed(0) + ' ms\n' +
+    'final quality ' + TIERS[tier].name + ' · webgl lost ' + st.glLost + ' / restored ' + st.glRestored + ' · gl errors ' + st.glErrors + ' · gl flags ' + st.glFlags + (glFatal ? ' · ENDED IN FALLBACK' : '') + '\n' +
+    'audio: buffering ' + st.stalls + ' · system pauses ' + st.sysPause + ' · engine recoveries ' + st.ctxRecover + ' · errors ' + st.errors + '\n' +
+    'fullscreen lost ' + st.fsLost + ' · background ' + st.bg + '\n--- last events ---\n' + logLines.join('\n') +
+    '\n\nScreenshot this report. Reload the page to run again.';
+  $('setup').hidden = false; $('hud').hidden = true;
+  setMsg('Stopped. Reload the page to run another test.');
+}
+
+/* ================= GESTURES & PANEL ================= */
+let lastTapT = 0, twoAt = 0;
+document.addEventListener('touchstart', e => {
+  if (!running) return;
+  if (e.touches.length === 2){ twoAt = performance.now(); $('ctl').hidden = !$('ctl').hidden; e.preventDefault(); }
+}, { passive:false });
+document.addEventListener('touchend', e => {
+  if (!running || e.touches.length || !$('ctl').hidden) return;
+  const n = performance.now(); if (n - twoAt < 500) return;
+  if (n - lastTapT < 350){ $('hud').hidden = !$('hud').hidden; lastTapT = 0; hud(); } else lastTapT = n;
+});
+document.addEventListener('dblclick', () => { if (running && $('ctl').hidden){ $('hud').hidden = !$('hud').hidden; hud(); } });
+$('ctl').addEventListener('click', e => { if (e.target === $('ctl')) $('ctl').hidden = true; });
+$('bHud').onclick = () => { $('ctl').hidden = true; $('hud').hidden = !$('hud').hidden; hud(); };
+$('bQual').onclick = () => {
+  const order = ['auto', '0', '1', '2', '3']; qMode = order[(order.indexOf(qMode) + 1) % order.length];
+  if (qMode !== 'auto') tier = +qMode;
+  $('bQual').textContent = 'Quality: ' + (qMode === 'auto' ? 'Auto' : TIERS[tier].name); if (glOK) sizeCanvas(); log('quality mode ' + $('bQual').textContent);
+};
+$('bLose').onclick = () => {
+  $('ctl').hidden = true;
+  if (!G || !G.lose || !glOK){ log('context-loss test unavailable'); return; }
+  const ext = G.lose; log('simulating context loss (restore in 2 s)'); ext.loseContext();
+  setTimeout(() => { try { ext.restoreContext(); } catch(e){ log('restore call failed: ' + e.name); } }, 2000);
+};
+$('bRestart').onclick = () => { $('ctl').hidden = true; if (A){ A.el.currentTime = 0; resetDirector('restart button'); D.prevSongT = 0; } };
+$('bFs').onclick = () => { $('ctl').hidden = true; goFullscreen(); };
+$('bStop').onclick = () => stopShow('STOP pressed');
+$('bClose').onclick = () => { $('ctl').hidden = true; };
+</script>
+</body>
+</html>
