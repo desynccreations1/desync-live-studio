@@ -1,0 +1,515 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>DESYNC LIVE STUDIO - Test A2.1 (wake lock hardening)</title>
+<!--
+  DESYNC CREATIONS - Test A
+  Target: Lenovo Idea Tab TB336FU (Dimensity 6300, Mali-G57 MC2, 8 GB, Android 16, 2560x1600 @ 90 Hz)
+  - Single file, no libraries, no network requests. Local files are read via object URLs only.
+  - All continuous motion is driven by ONE 30 FPS JavaScript loop (no infinite CSS animations).
+  - The song is never faded or cut by the player (gain stays 1.0). Only the STOP button fades out.
+  Controls during the show:  double-tap = diagnostics on/off  ·  two-finger tap = control panel
+-->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;overflow:hidden;color:#fff;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  -webkit-user-select:none;user-select:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* Fixed 16:9 stage, full width, centred: on 2560x1600 it is 2560x1440 with 80 px black above/below */
+#stage{position:absolute;left:50%;top:50%;width:100vw;height:56.25vw;max-height:100vh;max-width:177.7778vh;
+  transform:translate(-50%,-50%);overflow:hidden;background:#04040a;contain:strict}
+#bg{position:absolute;inset:-8%;background:#04040a center/cover no-repeat;will-change:transform}
+#bg.nobg{background:radial-gradient(ellipse at 30% 40%,#1b2a4a 0%,#090916 55%,#000 100%)}
+#glow{position:absolute;inset:0;opacity:0;will-change:opacity;pointer-events:none;
+  background:radial-gradient(circle at 50% 72%,rgba(0,220,255,.38),transparent 58%)}
+#sweep{position:absolute;top:-25%;bottom:-25%;left:0;width:28%;will-change:transform;pointer-events:none;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.075),transparent)}
+#vignette{position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(ellipse at center,transparent 45%,rgba(0,0,0,.78) 100%)}
+#fx{position:absolute;inset:0;width:100%;height:100%}
+#title{position:absolute;left:4.5%;bottom:8%;font-size:3.4vmin;font-weight:300;letter-spacing:.25em;
+  opacity:0;transition:opacity 3s ease;text-shadow:0 0 1.2vmin rgba(0,230,255,.8)}
+#title.on{opacity:1}
+#brand{position:absolute;right:4.5%;top:6.5%;text-align:right;font-size:1.9vmin;letter-spacing:.4em;opacity:.8}
+#brand small{display:block;font-size:1.15vmin;letter-spacing:.3em;opacity:.7;margin-top:.7vmin}
+#guides{position:absolute;inset:0;border:4px solid #f0f;pointer-events:none}
+#guides::before,#guides::after{content:"";position:absolute;background:#f0f;left:50%;top:50%}
+#guides::before{width:6%;height:4px;transform:translate(-50%,-50%)}
+#guides::after{width:4px;height:10.67%;transform:translate(-50%,-50%)}
+#guides span{position:absolute;left:12px;top:10px;font:bold 2vmin monospace;color:#f0f}
+#lrlab{position:absolute;top:40%;font:bold 9vmin sans-serif;letter-spacing:.1em;text-shadow:0 0 2vmin #000}
+#lrlab.l{left:6%} #lrlab.r{right:6%}
+#fade{position:fixed;inset:0;background:#000;opacity:1;transition:opacity 2.5s ease;pointer-events:none;z-index:5}
+#fade.out{opacity:0}
+#hud{position:fixed;left:8px;top:8px;z-index:20;background:rgba(0,0,0,.72);color:#4f4;
+  font:12px/1.45 monospace;padding:8px 10px;border-radius:6px;white-space:pre;pointer-events:none;max-width:96vw}
+#ctl{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
+#ctl .box{display:grid;grid-template-columns:repeat(3,auto);gap:14px;background:#111;padding:22px;border-radius:14px;border:1px solid #333}
+#ctl button,#setup button,#refs{font-size:20px;padding:14px 22px;border-radius:10px;border:1px solid #555;background:#1d1d27;color:#fff}
+#ctl button.stop,#setup button.go{background:#0b6b78;border-color:#0ff}
+#ctl button.stop{background:#7a1020;border-color:#f44}
+#refs{position:fixed;right:16px;bottom:16px;z-index:25}
+#setup{position:fixed;inset:0;z-index:40;background:#05050a;overflow:auto;display:flex;align-items:center;justify-content:center}
+#setup .card{width:min(760px,94vw);padding:28px;border:1px solid #2a2a3a;border-radius:16px;background:#0c0c14}
+#setup h1{margin:0 0 4px;font-weight:300;letter-spacing:.3em;font-size:26px}
+#setup h2{margin:0 0 20px;font-weight:300;font-size:15px;opacity:.6;letter-spacing:.15em}
+#setup label{display:block;margin:14px 0 6px;font-size:16px;opacity:.85}
+#setup input[type=file]{font-size:16px;color:#ccc;width:100%}
+#setup .row{display:flex;gap:12px;align-items:center;margin-top:18px;flex-wrap:wrap}
+#msg{min-height:1.4em;color:#ff7;margin-top:14px;font-size:16px;white-space:pre-wrap}
+#dev,#report{font:12px/1.5 monospace;color:#8ab;margin-top:16px;white-space:pre-wrap}
+#report{color:#cfc;background:#071007;border:1px solid #1f3f1f;border-radius:8px;padding:12px}
+.hint{font-size:14px;opacity:.6;margin-top:10px}
+#wakewarn{position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:26;background:#7a1020;color:#fff;
+  border:1px solid #f66;border-radius:8px;padding:8px 14px;font:bold 15px system-ui,sans-serif;pointer-events:none}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="bg" class="nobg"></div>
+  <div id="glow"></div>
+  <div id="sweep"></div>
+  <canvas id="fx"></canvas>
+  <div id="vignette"></div>
+  <div id="brand">DESYNC CREATIONS<small>OUT OF SYNC WITH THE NOISE</small></div>
+  <div id="title"></div>
+  <div id="lrlab" hidden></div>
+  <div id="guides" hidden><span>16:9 STAGE EDGE</span></div>
+</div>
+<div id="fade"></div>
+<div id="hud" hidden></div>
+<button id="refs" hidden>Return to fullscreen</button>
+<div id="wakewarn" hidden>SCREEN MAY SLEEP - tap the screen once</div>
+
+<div id="ctl" hidden>
+  <div class="box">
+    <button id="bTone">Stereo test (8 s)</button>
+    <button id="bHud">Diagnostics</button>
+    <button id="bGuides">Framing guides</button>
+    <button id="bRestart">Restart song</button>
+    <button id="bFs">Fullscreen</button>
+    <button id="bStop" class="stop">STOP</button>
+    <button id="bClose" style="grid-column:1/4">Close</button>
+  </div>
+</div>
+
+<div id="setup">
+  <div class="card">
+    <h1>DESYNC LIVE STUDIO</h1>
+    <h2>TEST A2.1 · WAKE LOCK HARDENING</h2>
+    <label for="song">1. Song (WAV, FLAC, MP3, M4A/AAC, OGG)</label>
+    <input type="file" id="song" accept="audio/*,.flac,.wav,.mp3,.m4a,.aac,.ogg">
+    <label for="img">2. Background artwork (optional)</label>
+    <input type="file" id="img" accept="image/*">
+    <div class="row">
+      <label style="margin:0"><input type="checkbox" id="loop" checked> Loop song (for the 30-minute endurance test)</label>
+    </div>
+    <div class="row">
+      <button id="start" class="go">START</button>
+    </div>
+    <div id="msg"></div>
+    <div class="hint">During the show: <b>double-tap</b> = diagnostics · <b>two-finger tap</b> = controls (stereo test, guides, STOP).<br>
+      Files stay on this tablet. This page makes no network requests.</div>
+    <div id="report" hidden></div>
+    <div id="dev"></div>
+  </div>
+</div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const FRAME = 1000 / 30;                       // 30 FPS budget (90 Hz panel -> every 3rd vsync; 60 Hz -> every 2nd)
+const stage = $('stage'), bg = $('bg'), glow = $('glow'), sweep = $('sweep'), cv = $('fx');
+const g = cv.getContext('2d');
+
+let A = null;                                   // audio graph
+let running = false, userStop = false, raf = 0, last = 0, t0 = 0;
+let scale = 0.67;                               // canvas render scale (1.0 = 1920x1080); adaptive 0.50..0.75
+let grad = null, wake = null, urls = [], timers = [];
+let wakeErr = '-', wakeFirstErr = '-', wakeRetry = 0, wakeBusy = false, batt = null, wakePerm = 'n/a';
+/* ONE pending wake-lock request at most. Scheduling a new one replaces the old one,
+   so retry chains can never overlap or multiply (A2 bug: 415 requests in 2 min). */
+let wakeSlot = 0, lastTapTry = 0, deniedLogged = false;
+function wakeSoon(why, ms){ if (wakeSlot) clearTimeout(wakeSlot); wakeSlot = setTimeout(() => { wakeSlot = 0; lockWake(why); }, ms); }
+function clearWakeTimers(){ if (wakeSlot) clearTimeout(wakeSlot); wakeSlot = 0; }
+function wakeDenied(){ return wakePerm === 'denied'; }
+let sb = 0, sm = 0, sh = 0;                     // smoothed bass / mid / high
+const parts = [];
+const st = { ticks:0, frames:0, worst:0, late:0, lateWin:0, clean:0, stalls:0, sysPause:0,
+             ctxRecover:0, errors:0, fsLost:0, wakeRe:0, wakeFail:0, wakeOk:0, bg:0, prevF:0, prevT:0, fps:0, hz:0 };
+const logLines = [];
+
+/* ---------------- helpers ---------------- */
+function fmt(sec){ sec = Math.max(0, sec|0); const m = (sec/60)|0, s = sec%60; return m + ':' + String(s).padStart(2,'0'); }
+function log(msg){ logLines.unshift(fmt((performance.now()-t0)/1000) + '  ' + msg); if (logLines.length > 7) logLines.length = 7; }
+function setMsg(t){ $('msg').textContent = t; }
+function band(a, i0, i1){ let s = 0; for (let i = i0; i < i1; i++) s += a[i]; return s / ((i1 - i0) * 255); }
+
+/* Device info on the setup screen */
+(function devInfo(){
+  const dpr = window.devicePixelRatio || 1;
+  $('dev').textContent =
+    'Device check: screen ' + Math.round(screen.width*dpr) + 'x' + Math.round(screen.height*dpr) + ' px · DPR ' + dpr +
+    ' · CPU threads ' + (navigator.hardwareConcurrency || '?') + ' · RAM hint ' + (navigator.deviceMemory || '?') + ' GB\n' +
+    'Wake Lock API: ' + ('wakeLock' in navigator ? 'yes' : 'NO') + ' · Fullscreen API: ' + (document.documentElement.requestFullscreen ? 'yes' : 'NO') +
+    ' · Web Audio: ' + (window.AudioContext ? 'yes' : 'NO') + '\n' +
+    'Secure context: ' + (window.isSecureContext ? 'yes' : 'NO (Wake Lock needs HTTPS)') + ' · origin ' + location.origin + ' (' + location.protocol + ')\n' + navigator.userAgent;
+  if (navigator.getBattery) navigator.getBattery().then(b => { batt = b; }).catch(() => {});
+  if (navigator.permissions && navigator.permissions.query)
+    navigator.permissions.query({ name: 'screen-wake-lock' }).then(r => { wakePerm = r.state; r.onchange = () => {
+        wakePerm = r.state; log('wake permission -> ' + r.state);
+        if (running && r.state !== 'denied'){ deniedLogged = false; wakeRetry = 0; wakeSoon('permission changed', 200); }
+      }; })
+      .catch(() => { wakePerm = 'not queryable'; });
+})();
+function battTxt(){ return batt ? Math.round(batt.level*100) + '%' + (batt.charging ? ' charging' : ' NOT charging') : 'n/a'; }
+
+/* ---------------- audio engine (one permanent graph) ---------------- */
+function buildAudio(loop){
+  const ac = new AudioContext({ latencyHint: 'playback' });
+  const el = new Audio();
+  el.preload = 'auto'; el.loop = loop;
+  const src  = ac.createMediaElementSource(el);
+  const song = ac.createGain();                // stays at 1.0: no fades, no cuts
+  const bus  = ac.createGain();
+  const an   = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.82;
+  const split = ac.createChannelSplitter(2);
+  const anL = ac.createAnalyser(), anR = ac.createAnalyser(); anL.fftSize = anR.fftSize = 512;
+  src.connect(song); song.connect(bus); bus.connect(an); an.connect(ac.destination);
+  bus.connect(split); split.connect(anL, 0); split.connect(anR, 1);   // L/R meters only (not to output)
+
+  el.addEventListener('error', () => {
+    st.errors++;
+    const c = el.error ? el.error.code : 0;
+    const why = ['', 'aborted', 'network/read error', 'decode error (corrupt file?)', 'format not supported by Chrome'][c] || ('code ' + c);
+    log('AUDIO ERROR: ' + why);
+    if (!running) setMsg('Audio error: ' + why + '\nTry WAV, MP3 (320 kbps) or M4A/AAC.');
+  });
+  el.addEventListener('waiting', () => { if (running) { st.stalls++; log('audio buffering'); } });
+  el.addEventListener('pause', () => {                          // pause we did NOT ask for = system/audio-focus
+    if (running && !userStop && !el.ended) {
+      st.sysPause++; log('paused by system -> resuming');
+      setTimeout(() => { if (running && el.paused) el.play().catch(e => log('resume failed: ' + e.name)); }, 700);
+    }
+  });
+  el.addEventListener('ended', () => { if (running && !el.loop) { log('song finished'); stopShow('Song finished (loop off).'); } });
+  ac.onstatechange = () => {
+    if (running && ac.state !== 'running' && ac.state !== 'closed') {
+      st.ctxRecover++; log('audio engine ' + ac.state + ' -> resume');
+      ac.resume().catch(() => {});
+    }
+  };
+  return { ac, el, song, bus, an, anL, anR, freq: new Uint8Array(an.frequencyBinCount),
+           bl: new Float32Array(anL.fftSize), br: new Float32Array(anR.fftSize), tone: false };
+}
+
+function stereoReport(){
+  A.anL.getFloatTimeDomainData(A.bl); A.anR.getFloatTimeDomainData(A.br);
+  let l = 0, r = 0, c = 0;
+  for (let i = 0; i < A.bl.length; i++){ const a = A.bl[i], b = A.br[i]; l += a*a; r += b*b; c += a*b; }
+  const dl = 10*Math.log10(l/A.bl.length + 1e-12), dr = 10*Math.log10(r/A.br.length + 1e-12);
+  const corr = c / Math.sqrt(l*r + 1e-20);
+  let v = 'STEREO';
+  if (dl < -70 && dr < -70) v = 'silence';
+  else if (dr < -70) v = 'MONO SOURCE (right empty)';
+  else if (corr > 0.9995) v = 'L = R (mono content)';
+  return 'L ' + dl.toFixed(1) + ' dB  R ' + dr.toFixed(1) + ' dB  corr ' + corr.toFixed(3) + '  -> ' + v;
+}
+
+/* ---------------- stereo test tone: LEFT / RIGHT alternating, 8 s ---------------- */
+function toneTest(){
+  if (!A || A.tone) return;
+  const ac = A.ac, now = ac.currentTime + 0.05;
+  const o = ac.createOscillator(); o.type = 'sine'; o.frequency.value = 440;
+  const pan = ac.createStereoPanner(); const gn = ac.createGain(); gn.gain.value = 0.25;
+  o.connect(pan); pan.connect(gn); gn.connect(A.bus);
+  A.song.gain.setTargetAtTime(0, ac.currentTime, 0.05);          // diagnostic only: song keeps running underneath
+  for (let k = 0; k < 8; k++) pan.pan.setValueAtTime(k % 2 ? 1 : -1, now + k);
+  o.start(now); o.stop(now + 8);
+  A.tone = true; log('stereo test tone');
+  const lab = $('lrlab'); let k = 0;
+  const step = () => {
+    if (k >= 8) { clearInterval(iv); lab.hidden = true; return; }
+    lab.textContent = k % 2 ? 'RIGHT ▶' : '◀ LEFT'; lab.className = k % 2 ? 'r' : 'l'; lab.hidden = false; k++;
+  };
+  step(); const iv = setInterval(step, 1000);
+  o.onended = () => { A.song.gain.setTargetAtTime(1, ac.currentTime, 0.05); A.tone = false; o.disconnect(); pan.disconnect(); gn.disconnect(); };
+}
+
+/* ---------------- visuals ---------------- */
+function resize(){
+  cv.width = Math.round(1920 * scale); cv.height = Math.round(1080 * scale);
+  const H = cv.height;
+  grad = g.createLinearGradient(0, H*0.765, 0, H*0.965);
+  grad.addColorStop(0, 'rgba(255,60,220,0.95)'); grad.addColorStop(1, 'rgba(0,230,255,0.95)');
+}
+function initParticles(){
+  parts.length = 0;
+  for (let i = 0; i < 70; i++) parts.push({ x: Math.random(), y: Math.random(), v: 0.0006 + Math.random()*0.0012,
+    r: 0.0015 + Math.random()*0.003, a: 0.25 + Math.random()*0.5, f: 0.3 + Math.random(), o: Math.random()*6.28 });
+}
+function draw(t){
+  const fr = A.freq; A.an.getByteFrequencyData(fr);       // 512 bins, ~47 Hz each at 48 kHz
+  const b = band(fr, 1, 6), m = band(fr, 6, 48), h = band(fr, 48, 180);
+  sb = sb*0.6 + b*0.4; sm = sm*0.75 + m*0.25; sh = sh*0.75 + h*0.25;
+  const p = (t - t0) / 1000;
+
+  // cinematic layer: slow Ken Burns drift + bass breathing (compositor-only: transform/opacity)
+  const s = 1.07 + 0.035*Math.sin(p*0.045) + sb*sb*0.035;
+  bg.style.transform = 'translate3d(' + (Math.sin(p*0.029)*1.6).toFixed(3) + '%,' + (Math.cos(p*0.021)*1.2).toFixed(3) + '%,0) scale(' + s.toFixed(4) + ')';
+  glow.style.opacity = Math.min(1, sb*sb*1.6).toFixed(3);
+  sweep.style.transform = 'translate3d(' + (-120 + ((p % 16)/16)*560).toFixed(1) + '%,0,0) skewX(-18deg)';
+
+  // canvas: particles + mirrored spectrum (no shadowBlur/filters: cheap on Mali-G57)
+  const W = cv.width, H = cv.height;
+  g.clearRect(0, 0, W, H);
+  g.globalCompositeOperation = 'lighter';
+  g.fillStyle = 'rgba(170,240,255,0.6)';
+  const speed = 1 + sm*4;
+  for (const q of parts){
+    q.y -= q.v * speed;
+    if (q.y < -0.02){ q.y = 1.02; q.x = Math.random(); }
+    const x = (q.x + Math.sin(p*q.f + q.o)*0.01) * W, y = q.y * H, r = q.r * H * (1 + sh*1.5);
+    g.globalAlpha = Math.min(1, q.a * (0.4 + sh));
+    g.beginPath(); g.arc(x, y, r, 0, 6.2832); g.fill();
+  }
+  const n = 40, cx = W/2, base = H*0.965, maxH = H*0.2, bw = (W*0.42)/n;
+  g.fillStyle = grad;
+  for (let i = 0; i < n; i++){
+    const bin = Math.floor(2 * Math.pow(100, i/(n-1)));    // log spacing ~94 Hz .. 9.4 kHz
+    const v = fr[bin] / 255, hh = Math.max(2, v*v*maxH);
+    g.globalAlpha = 0.35 + v*0.6;
+    g.fillRect(cx + i*bw + 1, base - hh, bw - 2, hh);
+    g.fillRect(cx - (i+1)*bw + 1, base - hh, bw - 2, hh);
+  }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+}
+
+/* ---------------- genuine 30 FPS loop ---------------- */
+function tick(t){
+  raf = requestAnimationFrame(tick);
+  st.ticks++;
+  if (!last){ last = t; return; }
+  const dt = t - last;
+  if (dt < FRAME - 3) return;                   // skip vsyncs until ~33.3 ms have passed
+  last = t;
+  st.frames++;
+  if (dt > st.worst) st.worst = dt;
+  if (dt > 50){ st.late++; st.lateWin++; }      // a frame later than 50 ms = visible stutter
+  draw(t);
+}
+
+/* adaptive canvas resolution: step down fast, step up slowly */
+function adapt(){
+  if (!running) return;
+  if (st.lateWin >= 6 && scale > 0.5){ scale = Math.max(0.5, +(scale - 0.08).toFixed(2)); resize(); log('quality down: canvas x' + scale); st.clean = 0; }
+  else if (st.lateWin === 0){ if (++st.clean >= 10 && scale < 0.75){ scale = Math.min(0.75, +(scale + 0.04).toFixed(2)); resize(); log('quality up: canvas x' + scale); st.clean = 0; } }
+  else st.clean = 0;
+  st.lateWin = 0;
+}
+
+/* ---------------- diagnostics HUD (1 update per second) ---------------- */
+function hud(){
+  if (!running) return;
+  const now = performance.now(), secs = (now - (st.prevT || now)) / 1000 || 1;
+  st.fps = Math.round((st.frames - st.prevF) / secs); st.hz = Math.round((st.ticks - (st.prevTicks||0)) / secs);
+  st.prevF = st.frames; st.prevT = now; st.prevTicks = st.ticks;
+  if ($('hud').hidden) return;
+  const dpr = devicePixelRatio || 1, r = stage.getBoundingClientRect(), el = A.el;
+  const mem = performance.memory ? (performance.memory.usedJSHeapSize/1048576).toFixed(0) + ' MB' : 'n/a';
+  $('hud').textContent =
+    'DESYNC TEST A2.1 elapsed ' + fmt((now - t0)/1000) + '\n' +
+    'render ' + st.fps + ' fps (target 30) · display ' + st.hz + ' Hz · worst ' + st.worst.toFixed(0) + ' ms · late ' + st.late + '\n' +
+    'canvas ' + cv.width + 'x' + cv.height + ' (x' + scale + ') · JS heap ' + mem + '\n' +
+    'stage ' + Math.round(r.width*dpr) + 'x' + Math.round(r.height*dpr) + ' px · screen ' + Math.round(innerWidth*dpr) + 'x' + Math.round(innerHeight*dpr) + '\n' +
+    'audio ' + A.ac.state + ' · ' + A.ac.sampleRate + ' Hz · out ch ' + A.ac.destination.channelCount + ' · ' + stereoReport() + '\n' +
+    'track ' + fmt(el.currentTime) + ' / ' + (isFinite(el.duration) ? fmt(el.duration) : '?') + ' · loop ' + (el.loop?'on':'off') +
+    ' · buffering ' + st.stalls + ' · sys-pauses ' + st.sysPause + ' · engine-recover ' + st.ctxRecover + ' · errors ' + st.errors + '\n' +
+    'wake lock ' + (wakeHeld() ? 'ON' : 'OFF') + ' (ok ' + st.wakeOk + ', fails ' + st.wakeFail + ') · permission ' + wakePerm + ' · secure ' + (isSecureContext?'yes':'NO') + ' · origin ' + location.origin + ' · battery ' + battTxt() + '\n' +
+    'wake first error: ' + wakeFirstErr + '\n' + 'wake last error: ' + wakeErr + '\n' + 'fullscreen ' + (document.fullscreenElement ? 'yes' : 'NO') +
+    ' (lost ' + st.fsLost + ') · background ' + st.bg + '\n' +
+    '--- log ---\n' + logLines.join('\n');
+}
+
+/* ---------------- wake lock with retries, gesture fallback and visible warning ---------------- */
+function wakeHeld(){ return !!(wake && !wake.released); }
+/* Best-effort cause of a failed request, from facts the page can observe (not a guess presented as fact) */
+function wakeCause(e){
+  if (!window.isSecureContext) return 'insecure origin (needs HTTPS)';
+  if (location.origin === 'null') return 'opaque origin (' + location.protocol + ' page): browser cannot grant permissions to it';
+  if (document.visibilityState !== 'visible') return 'page not visible';
+  if (wakePerm === 'denied') return 'permission denied by browser';
+  if (!document.hasFocus()) return 'page not focused';
+  if (e.name === 'NotAllowedError')
+    return 'browser refused (possible: battery saver / power policy)' + (batt ? ' · battery ' + battTxt() : '');
+  return 'unknown';
+}
+function showWakeWarn(){ $('wakewarn').hidden = !running || wakeHeld(); }
+async function lockWake(why){
+  if (!running || wakeBusy || wakeHeld()) { showWakeWarn(); return; }
+  if (!('wakeLock' in navigator)){ wakeErr = window.isSecureContext ? 'API missing' : 'API missing (not a secure context)'; log('wake lock: ' + wakeErr); showWakeWarn(); return; }
+  if (document.visibilityState !== 'visible'){ showWakeWarn(); return; }   // requests while hidden always fail
+  wakeBusy = true;
+  try {
+    wake = await navigator.wakeLock.request('screen');
+    st.wakeOk++; wakeRetry = 0; wakeErr = '-';
+    if (why) log('wake lock ON (' + why + ')');
+    wake.addEventListener('release', () => {
+      log('wake lock released' + (document.visibilityState === 'visible' ? '' : ' (page hidden)'));
+      showWakeWarn();
+      if (running && document.visibilityState === 'visible'){ st.wakeRe++; wakeSoon('auto re-acquire', 300); }
+    });
+  } catch(e){
+    st.wakeFail++;
+    wakeErr = e.name + ' -> ' + wakeCause(e);
+    if (wakeFirstErr === '-') wakeFirstErr = wakeErr + ' [' + (why || 'start') + ' @ ' + fmt((performance.now()-t0)/1000) + ']';
+    log('wake lock FAILED: ' + wakeErr + ' [' + (why || 'start') + ']');
+    if (wakeDenied()){
+      // explicit denial: automatic retries are pointless. Only a tap (max 1 per 15 s) or a permission change retries.
+      if (!deniedLogged){ log('auto-retry STOPPED: permission denied'); deniedLogged = true; }
+    } else if (running){
+      // single retry with back-off: 1, 2, 4, 8, 16, then every 30 s
+      const d = Math.min(30000, 1000 * Math.pow(2, Math.min(wakeRetry++, 5)));
+      wakeSoon('retry', d);
+    }
+  } finally { wakeBusy = false; showWakeWarn(); }
+}
+// Any tap is a user gesture: if the lock is missing, use it to re-request
+document.addEventListener('pointerdown', () => {
+  if (!running || wakeHeld()) return;
+  const n = performance.now();
+  if (n - lastTapTry < 15000) return;           // at most one tap-triggered request per 15 s
+  lastTapTry = n; lockWake('tap');
+}, true);
+document.addEventListener('visibilitychange', () => {
+  if (!running) return;
+  if (document.visibilityState === 'visible'){
+    log('back in foreground');
+    A.ac.resume().catch(()=>{});
+    last = 0;                                   // don't count the background gap as a late frame
+    if (!wakeDenied()) wakeSoon('foreground', 500);   // small delay: Chrome may refuse an immediate request
+    if (!document.fullscreenElement) $('refs').hidden = false;
+  } else { st.bg++; log('Chrome went to background (visuals frozen!)'); }
+  showWakeWarn();
+});
+// periodic watchdog: if the lock silently disappeared, try again
+function wakeWatch(){ if (running && !wakeHeld() && !wakeBusy && !wakeSlot && !wakeDenied()) lockWake('watchdog'); }   // every 30 s
+document.addEventListener('fullscreenchange', () => {
+  if (running && !document.fullscreenElement){ st.fsLost++; log('fullscreen lost'); $('refs').hidden = false; }
+  else $('refs').hidden = true;
+});
+async function goFullscreen(){
+  try { await document.documentElement.requestFullscreen({ navigationUI: 'hide' }); } catch(e){ log('fullscreen refused: ' + e.name); }
+  try { await screen.orientation.lock('landscape'); } catch(e){}
+}
+$('refs').onclick = goFullscreen;
+
+/* ---------------- START ---------------- */
+function loadImage(file){
+  return new Promise(res => {
+    const u = URL.createObjectURL(file), im = new Image();
+    im.onload = () => res(u); im.onerror = () => { URL.revokeObjectURL(u); res(null); }; im.src = u;
+  });
+}
+$('start').onclick = async () => {
+  const f = $('song').files[0], imf = $('img').files[0];
+  setMsg('');
+  if (!f){ setMsg('Choose a song first.'); return; }
+  if (!f.size){ setMsg('That song file is empty.'); return; }
+  $('start').disabled = true;
+  await goFullscreen();                         // must happen inside the tap gesture
+  try { A = buildAudio($('loop').checked); }
+  catch(e){ setMsg('Audio engine could not start: ' + e.message); $('start').disabled = false; return; }
+  const u = URL.createObjectURL(f); urls.push(u); A.el.src = u;
+  if (imf){
+    const iu = await loadImage(imf);
+    if (iu){ urls.push(iu); bg.style.backgroundImage = 'url("' + iu + '")'; bg.classList.remove('nobg'); }
+    else { bg.classList.add('nobg'); setMsg('Artwork could not be read; using the built-in background.'); }
+  } else bg.classList.add('nobg');
+  $('title').textContent = f.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ');
+  try {
+    await A.ac.resume();
+    await A.el.play();
+  } catch(e){
+    const why = e.name === 'NotAllowedError' ? 'Chrome blocked playback (tap START again).'
+              : e.name === 'NotSupportedError' ? 'Chrome cannot play this file format. Try WAV, MP3 or M4A.'
+              : (e.name + ': ' + e.message);
+    setMsg('Playback failed - ' + why);
+    try { await A.ac.close(); } catch(_){}
+    A = null; urls.forEach(x => URL.revokeObjectURL(x)); urls = [];
+    if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+    $('start').disabled = false; return;
+  }
+  running = true; userStop = false; last = 0; t0 = performance.now(); st.prevT = t0;
+  logLines.length = 0; log('show started · ' + f.name + ' · ' + (f.size/1048576).toFixed(1) + ' MB');
+  $('setup').hidden = true;
+  $('fade').classList.add('out');
+  setTimeout(() => $('title').classList.add('on'), 1500);
+  initParticles(); resize();
+  log('secure context ' + (isSecureContext ? 'yes' : 'NO') + ' · origin ' + location.origin + ' · permission ' + wakePerm + ' · battery ' + battTxt());
+  await lockWake('start');
+  timers.push(setInterval(adapt, 2000), setInterval(hud, 1000), setInterval(wakeWatch, 30000));
+  raf = requestAnimationFrame(tick);
+};
+
+/* ---------------- STOP ---------------- */
+async function stopShow(reason){
+  if (!running) return;
+  userStop = true;
+  clearWakeTimers();
+  $('ctl').hidden = true; $('lrlab').hidden = true;
+  $('fade').classList.remove('out');                         // fade to black
+  try { A.song.gain.setTargetAtTime(0, A.ac.currentTime, 0.3); } catch(e){}   // user-requested stop only
+  await new Promise(r => setTimeout(r, 1500));
+  running = false;
+  clearWakeTimers();
+  cancelAnimationFrame(raf); timers.forEach(clearInterval); timers = [];
+  const el = A.el, dur = (performance.now() - t0) / 1000;
+  el.pause(); el.removeAttribute('src'); el.load();
+  try { await A.ac.close(); } catch(e){}
+  urls.forEach(u => URL.revokeObjectURL(u)); urls = [];
+  try { if (wake) await wake.release(); } catch(e){} wake = null; $('wakewarn').hidden = true;
+  try { if (document.fullscreenElement) await document.exitFullscreen(); } catch(e){}
+  $('report').hidden = false;
+  $('report').textContent =
+    'TEST REPORT  (' + reason + ')\n' +
+    'duration ' + fmt(dur) + ' · avg render ' + (st.frames/dur).toFixed(1) + ' fps · worst frame ' + st.worst.toFixed(0) + ' ms · late frames ' + st.late + '\n' +
+    'final canvas scale x' + scale + ' · buffering ' + st.stalls + ' · system pauses ' + st.sysPause + ' · engine recoveries ' + st.ctxRecover + ' · errors ' + st.errors + '\n' +
+    'fullscreen lost ' + st.fsLost + ' · went to background ' + st.bg + ' · wake lock ok ' + st.wakeOk + ' / fails ' + st.wakeFail + ' (last ' + wakeErr + ') / re-acquired ' + st.wakeRe + '\n' +
+    'secure context ' + (isSecureContext ? 'yes' : 'NO') + ' · origin ' + location.origin + ' (' + location.protocol + ') · permission ' + wakePerm + ' · battery at stop ' + battTxt() + '\n' +
+    'wake FIRST error: ' + wakeFirstErr + '\n' + 'wake LAST error: ' + wakeErr + '\n' +
+    '--- last events ---\n' + logLines.join('\n') +
+    '\n\nTake a screenshot of this report. Reload the page to run again.';
+  $('setup').hidden = false; $('start').disabled = true;
+  setMsg('Stopped. Reload the page (pull down or browser reload) to run another test.');
+}
+
+/* ---------------- gestures & control panel ---------------- */
+let lastTap = 0, twoFingerAt = 0;
+document.addEventListener('touchstart', e => {
+  if (!running) return;
+  if (e.touches.length === 2){ twoFingerAt = performance.now(); $('ctl').hidden = !$('ctl').hidden; e.preventDefault(); }
+}, { passive: false });
+document.addEventListener('touchend', e => {
+  if (!running || e.touches.length || !$('ctl').hidden) return;
+  const n = performance.now();
+  if (n - twoFingerAt < 500) return;
+  if (n - lastTap < 350){ $('hud').hidden = !$('hud').hidden; lastTap = 0; hud(); } else lastTap = n;
+});
+document.addEventListener('dblclick', () => { if (running && $('ctl').hidden){ $('hud').hidden = !$('hud').hidden; hud(); } });
+$('ctl').addEventListener('click', e => { if (e.target === $('ctl')) $('ctl').hidden = true; });
+$('bTone').onclick    = () => { $('ctl').hidden = true; toneTest(); };
+$('bHud').onclick     = () => { $('ctl').hidden = true; $('hud').hidden = !$('hud').hidden; hud(); };
+$('bGuides').onclick  = () => { $('ctl').hidden = true; $('guides').hidden = !$('guides').hidden; };
+$('bRestart').onclick = () => { $('ctl').hidden = true; if (A){ A.el.currentTime = 0; log('song restarted'); } };
+$('bFs').onclick      = () => { $('ctl').hidden = true; goFullscreen(); };
+$('bStop').onclick    = () => stopShow('STOP pressed');
+$('bClose').onclick   = () => { $('ctl').hidden = true; };
+</script>
+</body>
+</html>
