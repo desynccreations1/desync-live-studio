@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#000000">
 <title>DESYNC LIVE STUDIO</title>
 <!--
-  DESYNC LIVE STUDIO · M1 · M1 1.0.1
+  DESYNC LIVE STUDIO · M1 · M1.1 1.1.1
   One engine for every song and artwork. Auto DJ, Manual DJ, Library, Broadcast view.
   - Audio: the A2.1 graph (element -> song gain -> bus -> analyser -> destination, L/R splitter) and its
     recovery logic are preserved; only the 'ended' callback now advances the queue.
@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1 1.0.1</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.1</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -120,6 +120,7 @@ label.ck{display:flex;gap:6px;align-items:center}
         <label class="ck"><input type="checkbox" id="repeat" checked> Repeat when the playlist ends</label></div>
       <div class="row"><b>Scheduled end</b><select id="stopMode"><option value="none">None (play forever)</option><option value="songs">After N songs</option><option value="time">At a clock time</option></select>
         <input id="stopN" type="number" min="1" value="12" style="width:80px" hidden><input id="stopT" type="time" value="23:00" hidden></div>
+      <div class="row"><b>Visuals</b><select id="visual"><option value="cinema">Cinematic (M1.1)</option><option value="classic">Classic (M1, fallback)</option></select></div>
       <div class="row"><b>Quality</b><select id="qual"><option value="auto">Auto</option><option value="0">Low</option><option value="1">Medium</option><option value="2">High</option><option value="3">Ultra</option></select>
         <b>Intensity</b><input type="range" id="inten" min="0.5" max="1.5" step="0.05" value="1"><span id="intenV">1.00</span></div>
       <div class="row">
@@ -172,7 +173,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1 1.0.1';
+const VERSION = 'M1.1 1.1.1';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -402,6 +403,7 @@ function direct(now, dt){
   if (acc > 0.02 && !(dropDt >= 0 && dropDt < 8)) phase = accCue >= D.build*0.9 ? 'ACCUMULATION' : 'BUILD-UP';
   D.phase = phase; D.dropDt = dropDt;
   const S = F.S, a = acc*acc*(3-2*acc), aft = (dropDt >= 0 && dropDt < 12) ? Math.exp(-dropDt/2.2) : 0;
+  D.acc = a; D.aft = aft;
 
   // targets per phase
   let convT = 0, coreT = 0, lightT = 1.0, satT = 1.0, desT = 0.25, gyT = 0, k = 0.6;
@@ -723,7 +725,7 @@ const VS_DU = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed;
 uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uPointScale, uHigh, uTrans, uEnergy;
-uniform float uTravel, uOrbit, uInflow, uBurst, uPortalR, uVortex, uKick, uPortalOn;
+uniform float uTravel, uOrbit, uInflow, uBurst, uPortalR, uVortex, uKick, uPortalOn, uPartGain, uPtSize; uniform vec3 uWind;
 uniform vec3 uCamPos, uPortal; uniform vec2 uShake;
 out float vA; out float vWarm;
 ${PROF}
@@ -732,7 +734,7 @@ void main(){
   vec3 s = aSeed.xyz; float t = uTime, vis = 1.0;
   vec3 p;
   if (fam <= 1 || uPortalOn < 0.5){   // fast, light dust streams: wind + forward travel, recycled in a box
-    vec3 wind = normalize(vec3(0.55, -0.12, -1.0));
+    vec3 wind = normalize(uWind);
     vec3 lo = vec3(-14.0, -8.0, 1.0), hi = vec3(14.0, 8.0, 16.5);
     p = lo + mod(aHome + wind*uTravel*(1.4 + 2.2*s.x) - lo, hi - lo);
     p.x += sin(p.z*0.45 + s.y*6.283)*0.6; p.y += cos(p.z*0.3 + s.z*6.283)*0.35;
@@ -764,11 +766,11 @@ void main(){
   vec3 v = p - uCamPos; float z = max(v.z, 0.5);
   vec2 sp = v.xy/(z*uTan); sp.x /= uAspect; sp += uShake;
   gl_Position = vec4(sp, clamp((z-1.0)/16.0, 0.0, 1.0)*2.0-1.0, 1.0);
-  gl_PointSize = clamp(uPointScale*(0.5 + aSeed.w)/z, 1.0, 4.0);
+  gl_PointSize = clamp(uPointScale*(0.5 + aSeed.w)/z*uPtSize, 1.0, 4.0*uPtSize);
   float fog = (1.0 - smoothstep(4.0, 16.0, z)) * smoothstep(1.2, 3.2, z);   // no blobs on the lens
   vec3 dp = p - uPortal;
   float glow = exp(-dot(dp, dp)/(uPortalR*uPortalR*5.0));
-  vA = min(0.45, 0.08 + 0.22*uHigh*aSeed.x + 0.3*uTrans*step(0.75, aSeed.y) + 0.5*pr + 0.3*c + 0.1*uEnergy + 0.25*glow*uVortex) * fog * vis;
+  vA = min(0.45*uPartGain, (0.08 + 0.22*uHigh*aSeed.x + 0.3*uTrans*step(0.75, aSeed.y) + 0.5*pr + 0.3*c + 0.1*uEnergy + 0.25*glow*uVortex)*uPartGain) * fog * vis;
   vWarm = aSeed.z;
 }`;
 const FS_DU = `#version 300 es
@@ -856,7 +858,7 @@ function initGL(){
   if (!gl) throw new Error('WebGL2 not available');
   if (!seedData) makeSeeds();
   if (!noiseBytes) noiseBytes = noiseTexData();
-  const bgU = program(gl, VS_BG, FS_BG.replace('precision highp float;', 'precision highp float;\n#define PORTAL 0')), bgP = program(gl, VS_BG, FS_BG.replace('precision highp float;', 'precision highp float;\n#define PORTAL 1')), shd = program(gl, VS_SH, FS_SH), dus = program(gl, VS_DU, FS_DU);
+  const bgU = program(gl, VS_BG, FS_BG.replace('precision highp float;', 'precision highp float;\n#define PORTAL 0')), bgP = program(gl, VS_BG, FS_BG.replace('precision highp float;', 'precision highp float;\n#define PORTAL 1')), bgC = program(gl, VS_BG, FS_CINE), shd = program(gl, VS_SH, FS_SH), dus = program(gl, VS_DU, FS_DU);
   const vaoBG = gl.createVertexArray();
   const vaoSh = gl.createVertexArray(); gl.bindVertexArray(vaoSh);
   const bSh = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bSh); gl.bufferData(gl.ARRAY_BUFFER, seedData.sh, gl.STATIC_DRAW);
@@ -872,7 +874,7 @@ function initGL(){
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noiseBytes); gl.generateMipmap(gl.TEXTURE_2D);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
   RES.tex = 0;
-  G = { gl, bgU, bgP, shd, dus, vaoBG, vaoSh, vaoDu, tNoise, tArt:null, tDepth:null, artAspect:16/9, lose: gl.getExtension('WEBGL_lose_context') };
+  G = { gl, bgU, bgP, bgC, tProt:null, shd, dus, vaoBG, vaoSh, vaoDu, tNoise, tArt:null, tDepth:null, artAspect:16/9, lose: gl.getExtension('WEBGL_lose_context') };
   glOK = true; glErrRun = 0; sizeCanvas(true); setSceneTextures();
 }
 function sizeCanvas(force){
@@ -885,7 +887,8 @@ function render(now){
   const T = TIERS[tier], nS = T.shards, nD = T.dust;
   const dS = Math.round(D.desync * 8), dD = Math.round(D.desync * 15);       // temporal desync per layer (frames)
   const rB = readRing(0), rS = readRing(dS), rD = readRing(dD);
-  const camOn = LAY.camera, cam = camOn ? [D.cam[0], D.cam[1], D.cam[2]] : [0, 0, 0];
+  const camOn = LAY.camera, cine = CINE.on && !SCN.portal;
+  const cam = !camOn ? [0, 0, 0] : cine ? [(CINE.cx - 0.5)*7, -(CINE.cy - 0.5)*4.5, (CINE.z - 1)*14] : [D.cam[0], D.cam[1], D.cam[2]];   // particles share the camera: depth parallax
   const shk = camOn ? D.shake : [0, 0];
   const zoom = 1.0 + ((camOn || LAY.parallax) ? 0.04 : 0) + (camOn ? 0.03*D.conv : 0);
   const env = LAY.env, vortex = (LAY.vortex && SCN.portal) ? D.vortex : 0;
@@ -897,6 +900,7 @@ function render(now){
   gl.viewport(0, 0, W, H);
   // 1) background world: artwork + parallax + flow + vortex + fog + light
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  if (CINE.on && !SCN.portal){ cineBg(W, H, now); } else {
   const BG = SCN.portal ? G.bgP : G.bgU; gl.useProgram(BG.p); gl.bindVertexArray(G.vaoBG); const b = BG.u;
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tArt); gl.uniform1i(b.uArt, 0);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tNoise); gl.uniform1i(b.uNoise, 1);
@@ -919,6 +923,7 @@ function render(now){
   gl.uniform1f(b.uFogAmt, 0.7 + 0.3*D.conv); gl.uniform1f(b.uBreath, F.bassN); gl.uniform1f(b.uPar, (LAY.parallax && SCN.portal) ? 0.012 : 0); gl.uniform1f(b.uDolly, camOn ? 0.03*cam[2] : 0);
   gl.uniform1i(b.uFogN, LAY.fog ? T.fog : 0); gl.uniform3f(b.uWaveCol, SCN.wave[0], SCN.wave[1], SCN.wave[2]);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
   if (LAY.original){ gl.bindVertexArray(null); return; }
   // 2) stone fragments sampled from the artwork (opaque, depth tested)
   gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -940,7 +945,7 @@ function render(now){
   gl.uniform1f(v.uTime, t); gl.uniform1f(v.uDropDt, rD.dropDt); gl.uniform1f(v.uGrav, rD.gy); gl.uniform1f(v.uConv, rD.conv);
   gl.uniform1f(v.uExpl, D.expl); gl.uniform1f(v.uTan, tn); gl.uniform1f(v.uAspect, asp);
   gl.uniform1f(v.uTravel, rD.tr); gl.uniform1f(v.uOrbit, rD.orb); gl.uniform1f(v.uInflow, rD.inf); gl.uniform1f(v.uBurst, burst); gl.uniform1f(v.uKick, kick);
-  gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : 0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
+  gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : 0); gl.uniform3f(v.uWind, ...((CINE.on && !SCN.portal) ? CINE.wind : [0.55, -0.12, -1.0])); gl.uniform1f(v.uPartGain, (CINE.on && !SCN.portal) ? 1.35 + 0.6*F.energy : 1.0); gl.uniform1f(v.uPtSize, (CINE.on && !SCN.portal) ? 1.0 + 1.3*(1 - F.groove) : 1.0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
   gl.uniform1f(v.uPointScale, 11 * H / 810); gl.uniform1f(v.uHigh, rD.high); gl.uniform1f(v.uTrans, rD.trans); gl.uniform1f(v.uEnergy, rD.energy);
   gl.uniform1f(v.uLight, env ? D.light : 1); gl.uniform3f(v.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(v.uShake, shk[0], shk[1]);
   gl.drawArrays(gl.POINTS, 0, nD);
@@ -960,6 +965,8 @@ function accentOf(img){
     const c = document.createElement('canvas'); c.width = 64; c.height = 36; const g = c.getContext('2d'); g.drawImage(img, 0, 0, 64, 36);
     const d = g.getImageData(0, 0, 64, 36).data, px = [];
     for (let i = 0; i < d.length; i += 4) px.push([0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2], d[i], d[i+1], d[i+2]]);
+    let ar = 0, ag = 0, ab = 0, al = 0; px.forEach(q => { ar += q[1]; ag += q[2]; ab += q[3]; al += q[0]; }); const np = px.length;
+    SCN.avg = [ar/np/255, ag/np/255, ab/np/255]; SCN.lum = al/np/255;
     px.sort((a, b) => b[0] - a[0]); const top = px.slice(0, Math.max(1, px.length/10 | 0));
     let r = 0, gg = 0, b = 0; top.forEach(p => { r += p[1]; gg += p[2]; b += p[3]; });
     const m = Math.max(r, gg, b, 1); return [r/m, gg/m, b/m];
@@ -976,6 +983,9 @@ function applyScene(song, img){
   const preset = song && song.scene === 'gravity';
   SCN.portal = !!preset; SCN.name = preset ? 'Gravity Collapse (preset)' : 'Universal';
   SCN.wave = preset ? [1.0, 0.82, 0.52] : accentOf(img);
+  let ti = null; try { ti = img ? textMask(img) : null; } catch(e){ log('text detection failed: ' + e.message); }
+  SCN.textCanvas = ti ? ti.canvas : null; SCN.textBox = ti ? ti.box : null;
+  CINE.on = !preset && VIS.cinema; cineInit(song, img, ti);
   SCENE = preset ? parseScene(song.sceneParams || '') : UNIVERSAL_SCENE.slice();
   if (G && glOK){ try { setSceneTextures(); } catch(e){ log('scene textures failed: ' + e.message); useFallback(true, 'texture upload failed'); } }
 }
@@ -984,7 +994,186 @@ function setSceneTextures(){
   if (G.tArt){ gl.deleteTexture(G.tArt); RES.tex--; } if (G.tDepth){ gl.deleteTexture(G.tDepth); RES.tex--; }
   G.tArt = texFrom(gl, artImg || fallbackCanvas(), true);
   G.tDepth = texFrom(gl, depthImg || syntheticDepth());
+  if (G.tProt){ gl.deleteTexture(G.tProt); RES.tex--; }
+  G.tProt = texFrom(gl, SCN.textCanvas || (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 4; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 4, 4); return c; })());
   G.artAspect = artImg ? artImg.naturalWidth / artImg.naturalHeight : 16/9;
+}
+
+/* ================= M1.1 · CINEMATIC UNIVERSAL (any artwork, no recognition needed) =================
+   Only light, air and the camera move: highlights bloom and twinkle, a soft light sweeps the frame, haze drifts through
+   dark/quiet regions, palette particles float in depth, the grade evolves across the song, and a seeded camera travels
+   a different path for every song. Typography found in the artwork is excluded from light effects and always kept
+   inside the frame. The music's own behaviour (kick-driven or not, tempo, brightness, energy, build-ups, climaxes)
+   shapes every parameter. M1 "Classic" visuals remain selectable as a fallback. */
+const VIS = { cinema: true };
+try { VIS.cinema = localStorage.getItem('desync.visual') !== 'classic'; } catch(e){}
+const FS_CINE = `#version 300 es
+precision highp float;
+uniform sampler2D uArt, uNoise, uProt;
+uniform vec2 uRes, uHazeDir; uniform vec4 uCamV; uniform vec3 uAccent;
+uniform float uArtAspect, uLight, uSat, uBloom, uBloomThr, uSweepPos, uSweepAng, uSweepAmt, uShimmer, uShimT,
+              uHaze, uHazeT, uContrast, uWarm, uVig, uOriginal, uPulse;
+out vec4 o;
+vec2 coverFit(vec2 a, float sa){
+  if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
+  return a;
+}
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; float sa = uRes.x/uRes.y;
+  vec2 base = coverFit(uv, sa);
+  if (uOriginal > 0.5){ o = vec4(texture(uArt, base).rgb, 1.0); return; }
+  vec2 a = (base - 0.5) / uCamV.z + uCamV.xy;                      // camera: view centre + zoom (no shape is deformed)
+  vec3 col = texture(uArt, a).rgb;
+  vec3 soft = textureLod(uArt, a, 3.5).rgb, wide = textureLod(uArt, a, 6.0).rgb;
+  float l = dot(col, vec3(0.299,0.587,0.114)), ls = dot(soft, vec3(0.299,0.587,0.114)), lw = dot(wide, vec3(0.299,0.587,0.114));
+  float prot = texture(uProt, a).r;                                 // typography: no bloom / twinkle / sweep on it
+  float free = 1.0 - prot;
+  // 1. bloom: the artwork's own highlights breathe (bright-pass of blurred copies)
+  vec3 bl = max(vec3(0.0), soft - uBloomThr) * 1.0 + max(vec3(0.0), wide - uBloomThr*0.9) * 0.6;
+  col += bl * uBloom * free;
+  // 2. highlight life: twinkle inside bright detail only (sun paths, lava, stars, lights)
+  float hi = smoothstep(0.50, 0.85, l) * smoothstep(0.02, 0.10, l - ls) * free;
+  float n = textureLod(uNoise, a*vec2(uArtAspect, 1.0)*5.0 + vec2(uShimT*0.11, -uShimT*0.07), 0.0).r;
+  float n2 = textureLod(uNoise, a*vec2(uArtAspect, 1.0)*11.0 - vec2(uShimT*0.05, uShimT*0.13), 0.0).g;
+  col *= 1.0 + hi * ((n*0.6 + n2*0.4) - 0.47) * uShimmer;
+  // 3. light sweep: a broad soft band of light crossing the frame, only brightening what is already lit
+  vec2 sd = vec2(cos(uSweepAng), sin(uSweepAng));
+  float bp = (dot((uv - 0.5)*vec2(sa, 1.0), sd) - uSweepPos) / 0.32;
+  float band = exp(-bp*bp);
+  col += col * band * uSweepAmt * (0.25 + l) * free;
+  // 4. grade: saturation, contrast breathing, temperature drift across the song, overall light
+  float lc = dot(col, vec3(0.299,0.587,0.114));
+  col = mix(vec3(lc), col, uSat);
+  vec3 cc = clamp(col, 0.0, 1.0);
+  col = mix(col, cc*cc*(3.0 - 2.0*cc), uContrast);
+  col *= vec3(1.0 + uWarm, 1.0 + uWarm*0.25, 1.0 - uWarm);
+  col *= uLight * (1.0 + 0.05*uPulse);
+  // 5. atmosphere: drifting volumetric haze through dark and quiet regions, coloured by the artwork itself
+  float quiet = 1.0 - smoothstep(0.015, 0.09, abs(l - ls));
+  float dark = 1.0 - smoothstep(0.30, 0.75, lw);
+  vec2 hp = uv * vec2(sa, 1.0);
+  float w = textureLod(uNoise, hp*0.10 + uHazeDir*uHazeT*0.6, 2.5).r;
+  float f = textureLod(uNoise, hp*0.20 + vec2(w, w*0.6)*0.5 + uHazeDir*uHazeT, 2.0).g;
+  float f2 = textureLod(uNoise, hp*0.38 - uHazeDir.yx*uHazeT*1.6 + 3.1, 2.0).r;
+  float dens = smoothstep(0.40, 0.74, f*0.7 + f2*0.3) * (0.35 + 0.65*quiet) * (0.25 + 0.75*dark) * uHaze * free;
+  vec3 hz = wide*1.7 + uAccent*0.10;
+  col = mix(col, hz, clamp(dens*0.42, 0.0, 0.5));
+  float d = length((uv - 0.5)*vec2(sa, 1.0));
+  col *= mix(1.0 - uVig, 1.0, 1.0 - smoothstep(0.35, 1.15, d));
+  o = vec4(col, 1.0);
+}`;
+/* typography detector (same stroke test the M2 analyser uses): many light/dark alternations with mixed orientation */
+function textMask(img){
+  const W = 256, H = 144, N = W*H, out = { canvas:null, box:null };
+  const c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently:true });
+  g.drawImage(img, 0, 0, W, H); const d = g.getImageData(0, 0, W, H).data;
+  const L = new Float32Array(N); for (let i = 0; i < N; i++) L[i] = (0.299*d[i*4] + 0.587*d[i*4+1] + 0.114*d[i*4+2])/255;
+  const box = (src, r) => { const t = new Float32Array(N), o2 = new Float32Array(N);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){ let s = 0, n = 0; for (let k = -r; k <= r; k++){ const xx = x + k; if (xx >= 0 && xx < W){ s += src[y*W + xx]; n++; } } t[y*W + x] = s/n; }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++){ let s = 0, n = 0; for (let k = -r; k <= r; k++){ const yy = y + k; if (yy >= 0 && yy < H){ s += t[yy*W + x]; n++; } } o2[y*W + x] = s/n; }
+    return o2; };
+  const m9 = box(L, 4), st = new Float32Array(N);
+  for (let y = 1; y < H-1; y++) for (let x = 6; x < W-6; x++){ const i = y*W + x; let ch = 0, prev = 0, con = 0, vch = 0, vprev = 0;
+    for (let k = -6; k <= 6; k++){ const v = L[i + k] - m9[i + k]; const sg = v > 0.06 ? 1 : v < -0.06 ? -1 : 0; if (sg && prev && sg !== prev) ch++; if (sg) prev = sg; con = Math.max(con, Math.abs(v)); }
+    for (let k = -3; k <= 3; k++){ const yy = y + k; if (yy < 0 || yy >= H) continue; const v = L[yy*W + x] - m9[yy*W + x]; const sg = v > 0.06 ? 1 : v < -0.06 ? -1 : 0; if (sg && vprev && sg !== vprev) vch++; if (sg) vprev = sg; }
+    st[i] = (ch >= 4 && vch >= 1 && con > 0.16) ? 1 : 0; }
+  const dn = box(st, 3), bin = new Uint8Array(N); for (let i = 0; i < N; i++) bin[i] = dn[i] > 0.30 ? 1 : 0;
+  // connected clusters; a title is a wide, short, dense band (a line of letters), not foliage, fur or crowds
+  const lab = new Int32Array(N).fill(-1), comps = [];
+  for (let i = 0; i < N; i++){ if (!bin[i] || lab[i] >= 0) continue;
+    const q = [i]; lab[i] = comps.length; let x0 = W, y0 = H, x1 = 0, y1 = 0, n = 0;
+    while (q.length){ const a = q.pop(), x = a % W, y = (a/W)|0; n++; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
+      for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]){ const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const b = ny*W + nx; if (bin[b] && lab[b] < 0){ lab[b] = comps.length; q.push(b); } } }
+    const w = x1 - x0 + 1, h = y1 - y0 + 1; comps.push({ x0, y0, x1, y1, w, h, fill:n/(w*h) }); }
+  const ok = comps.map(c2 => c2.w > W*0.10 && c2.h < H*0.20 && c2.w/c2.h > 2.6 && c2.fill > 0.30);
+  const mk = new Uint8ClampedArray(N*4); let bx = null;
+  for (let i = 0; i < N; i++){ const k = lab[i], v = k >= 0 && ok[k] ? 255 : 0; mk[i*4] = v; mk[i*4+3] = 255; }
+  comps.forEach((c2, k) => { if (!ok[k]) return; bx = bx ? { x0:Math.min(bx.x0, c2.x0), y0:Math.min(bx.y0, c2.y0), x1:Math.max(bx.x1, c2.x1), y1:Math.max(bx.y1, c2.y1) } : { x0:c2.x0, y0:c2.y0, x1:c2.x1, y1:c2.y1 }; });
+  const mc = document.createElement('canvas'); mc.width = W; mc.height = H; const mg = mc.getContext('2d');
+  mg.putImageData(new ImageData(mk, W, H), 0, 0);
+  const blurC = document.createElement('canvas'); blurC.width = W; blurC.height = H; const bg2 = blurC.getContext('2d'); bg2.filter = 'blur(3px)'; bg2.drawImage(mc, 0, 0); bg2.globalCompositeOperation = 'lighter'; bg2.drawImage(blurC, 0, 0);
+  out.canvas = blurC;
+  if (bx) out.box = { x0:bx.x0/W - 0.02, y0:bx.y0/H - 0.03, x1:(bx.x1 + 1)/W + 0.02, y1:(bx.y1 + 1)/H + 0.03 };
+  return out;
+}
+const CINE = { on:false, seed:1, cx:0.5, cy:0.5, z:1.06, way:[], u:0, uSpeed:0, Sslow:0.5, jumpUntil:0, coolT:0, shimT:0, hazeT:0, sweepPos:-1.4, sweepSpd:0.05,
+  sweepAng:0.5, warmDir:1, part:'motes', wind:[0.6, -0.05, -0.6], box:null, zMax:1.08, bloom:0.3, prog:0, haze:0.6, swell:0 };
+function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function hashStr(s){ let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+/* allowed view-centre range for a zoom: inside the image and keeping the detected typography fully in frame */
+/* framing rule: never crop more than 5.5 % from any edge, so typography placed inside the 6 % safe margin (our
+   authoring rule) can never leave the frame, whether or not the detector found it */
+const CROP_X = 0.055, CROP_Y = 0.04;          // titles often sit closer to the top/bottom edge than to the sides
+function camRange(z){
+  // the view must stay inside the artwork (|pan| <= c) AND crop at most CROP from any edge (c + |pan| <= CROP)
+  const c = (1 - 1/z)/2, rx = Math.max(0, Math.min(c, CROP_X - c)), ry = Math.max(0, Math.min(c, CROP_Y - c));
+  return { x0:0.5 - rx, x1:0.5 + rx, y0:0.5 - ry, y1:0.5 + ry };
+}
+function cineInit(song, img, textInfo){
+  const rnd = mulberry(hashStr((song && song.id) || 'x') ^ 0x9e37);
+  CINE.box = textInfo && textInfo.box ? textInfo.box : null;
+  // the largest zoom that still keeps the typography in frame
+  CINE.zMax = 1/(1 - 2*Math.min(CROP_X, CROP_Y)) - 0.002;
+  CINE.way = [];
+  for (let k = 0; k < 7; k++){ const z = 1.03 + rnd()*(CINE.zMax - 1.03), r = camRange(z);
+    CINE.way.push({ z, x: r.x0 <= r.x1 ? r.x0 + rnd()*(r.x1 - r.x0) : 0.5, y: r.y0 <= r.y1 ? r.y0 + rnd()*(r.y1 - r.y0) : 0.5 }); }
+  CINE.way[0] = { z:Math.min(1.04, CINE.zMax), x:0.5, y:0.5 };
+  CINE.u = 0; CINE.uSpeed = 0.03; CINE.sweepAng = (rnd() - 0.5)*1.2 + (rnd() > 0.5 ? Math.PI : 0); CINE.sweepPos = -1.4; CINE.sweepSpd = 0.035 + rnd()*0.03;
+  CINE.warmDir = rnd() > 0.5 ? 1 : -1; CINE.hazeDir = [Math.cos(rnd()*6.283), Math.sin(rnd()*6.283)*0.35]; CINE.shimT = rnd()*100; CINE.hazeT = rnd()*50;
+  // particle character from the whole palette (not only the highlights): hot dark worlds -> embers, cool -> snow/frost, others -> motes of light
+  const av = SCN.avg || [0.5, 0.5, 0.5], warm = av[0] - av[2], lum = SCN.lum || 0.4, sat = Math.max(...av) - Math.min(...av);
+  CINE.part = (warm > 0.10 && lum < 0.36 && sat > 0.12) ? 'embers' : (warm < -0.03) ? 'snow' : 'motes';
+  CINE.wind = CINE.part === 'embers' ? [0.15, 0.55, -0.35] : CINE.part === 'snow' ? [0.18, -0.5, -0.3] : [0.6, -0.05, -0.6];
+  CINE.Sslow = F.S; CINE.jumpUntil = 0; CINE.coolT = 0; CINE.swell = 0;
+  const w0 = CINE.way[0]; CINE.cx = w0.x; CINE.cy = w0.y; CINE.z = w0.z;
+}
+function catmull(p0, p1, p2, p3, t){ const t2 = t*t, t3 = t2*t; return 0.5*((2*p1) + (-p0 + p2)*t + (2*p0 - 5*p1 + 4*p2 - p3)*t2 + (-p0 + 3*p1 - 3*p2 + p3)*t3); }
+function cineUpdate(now, dt){
+  if (!CINE.way.length) return;
+  const kick = F.groove, tempo = F.bpm ? clamp((F.bpm - 70)/100, 0, 1) : 0.25, en = F.energy, hiF = F.highN;
+  const aft = D.aft || 0, acc = D.acc || 0;
+  // section change -> the camera travels to its next shot faster for a few seconds
+  CINE.Sslow += (F.S - CINE.Sslow)*(1 - Math.exp(-dt/7));
+  if (Math.abs(F.S - CINE.Sslow) > 0.16 && now > CINE.coolT){ CINE.jumpUntil = now + 5000; CINE.coolT = now + 12000; }
+  const jump = now < CINE.jumpUntil ? 1 : 0;
+  const spT = 0.022 + 0.03*en + 0.02*tempo + 0.06*jump + 0.05*aft;
+  CINE.uSpeed += (spT - CINE.uSpeed)*(1 - Math.exp(-dt*0.8)); CINE.u += CINE.uSpeed*dt;
+  const n = CINE.way.length, i = Math.floor(CINE.u), t = CINE.u - i, P = k => CINE.way[((i + k) % n + n) % n];
+  const st = t*t*(3 - 2*t);
+  let z = catmull(P(-1).z, P(0).z, P(1).z, P(2).z, st), x = catmull(P(-1).x, P(0).x, P(1).x, P(2).x, st), y = catmull(P(-1).y, P(0).y, P(1).y, P(2).y, st);
+  z += 0.05*acc + 0.06*aft + 0.004*F.kPulse*kick*(F.bpm < 150 ? 1 : 0.5);          // push-in on builds, impact on climaxes, micro-move on kicks
+  z = clamp(z, 1.02, CINE.zMax); const r = camRange(z);
+  CINE.z = z; CINE.cx = r.x0 <= r.x1 ? clamp(x, r.x0, r.x1) : 0.5; CINE.cy = r.y0 <= r.y1 ? clamp(y, r.y0, r.y1) : 0.5;
+  // light: kick-driven music gets crisp accents, music without kicks gets slow swells
+  CINE.swell += ((0.5 + F.lift*0.5) - CINE.swell)*(1 - Math.exp(-dt/1.5));
+  const accent = kick > 0.5 ? 0.22*F.kPulse*F.kStr*(F.bpm < 150 ? 1 : 0.6) : 0.18*CINE.swell;
+  CINE.bloom = 0.20 + 0.25*en + accent + 0.35*aft + 0.12*acc;
+  CINE.bloomThr = 0.66 - 0.08*en;
+  CINE.shimmer = 0.35 + 0.9*hiF + 0.3*aft; CINE.shimT += dt*(0.5 + 2.2*hiF + 1.2*tempo);
+  CINE.sweepPos += dt*(CINE.sweepSpd*(0.7 + en) + 0.25*aft); if (CINE.sweepPos > 1.6) CINE.sweepPos = -1.6;
+  CINE.sweepAmt = 0.08 + 0.12*en + 0.2*aft;
+  const hazeT = clamp(0.95 - 0.45*en + 0.25*(1 - kick) - 0.5*aft + 0.2*acc, 0.2, 1.1); CINE.haze += (hazeT - CINE.haze)*(1 - Math.exp(-dt/2));
+  CINE.hazeT += dt*(0.018 + 0.05*en + 0.04*tempo);
+  CINE.prog = A && isFinite(A.el.duration) && A.el.duration > 0 ? A.el.currentTime / A.el.duration : 0;
+  CINE.contrast = 0.12 + 0.22*en + 0.1*aft; CINE.warm = CINE.warmDir*0.05*CINE.prog + 0.02*en; CINE.vig = 0.16 + 0.12*(1 - en) + 0.06*acc;
+}
+function cineBg(W, H, now){
+  const gl = G.gl, P = G.bgC, u = P.u;
+  gl.useProgram(P.p); gl.bindVertexArray(G.vaoBG);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tArt); gl.uniform1i(u.uArt, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tNoise); gl.uniform1i(u.uNoise, 1);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, G.tProt); gl.uniform1i(u.uProt, 3); gl.activeTexture(gl.TEXTURE0);
+  const env = LAY.env, cam = LAY.camera;
+  gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect); gl.uniform1f(u.uOriginal, LAY.original ? 1 : 0);
+  gl.uniform4f(u.uCamV, cam ? CINE.cx : 0.5, cam ? CINE.cy : 0.5, cam ? CINE.z : 1.02, 0);
+  gl.uniform3f(u.uAccent, SCN.wave[0], SCN.wave[1], SCN.wave[2]);
+  gl.uniform1f(u.uLight, env ? D.light : 1); gl.uniform1f(u.uSat, env ? D.sat : 1); gl.uniform1f(u.uPulse, env ? D.pulse : 0);
+  gl.uniform1f(u.uBloom, env ? CINE.bloom : 0); gl.uniform1f(u.uBloomThr, CINE.bloomThr || 0.6);
+  gl.uniform1f(u.uShimmer, env ? CINE.shimmer : 0); gl.uniform1f(u.uShimT, CINE.shimT);
+  gl.uniform1f(u.uSweepPos, CINE.sweepPos); gl.uniform1f(u.uSweepAng, CINE.sweepAng); gl.uniform1f(u.uSweepAmt, env ? CINE.sweepAmt : 0);
+  gl.uniform1f(u.uHaze, LAY.fog ? CINE.haze : 0); gl.uniform1f(u.uHazeT, CINE.hazeT); gl.uniform2f(u.uHazeDir, CINE.hazeDir ? CINE.hazeDir[0] : 1, CINE.hazeDir ? CINE.hazeDir[1] : 0);
+  gl.uniform1f(u.uContrast, env ? CINE.contrast : 0); gl.uniform1f(u.uWarm, env ? CINE.warm : 0); gl.uniform1f(u.uVig, CINE.vig || 0.18);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
 /* ================= STORAGE: IndexedDB (records) + OPFS (media files) ================= */
@@ -1449,7 +1638,7 @@ function frame(now){
   if (dtms > st.worst && st.frames > 30) st.worst = dtms;
   if (dtms > 50){ st.late++; jankWin++; }
   const dt = Math.min(dtms, 100) / 1000;
-  try { analyse(now, dt); direct(now, dt); pushRing(); playerTick(now); }
+  try { analyse(now, dt); direct(now, dt); if (CINE.on) cineUpdate(now, dt); pushRing(); playerTick(now); }
   catch(e){ st.glErrors++; log('director error: ' + e.message); }
   if (glOK && !glFatal){
     try {
@@ -1545,7 +1734,7 @@ function hud(){
     'DESYNC LIVE STUDIO ' + VERSION + ' · ' + showMode.toUpperCase() + '   elapsed ' + fmt((now - t0)/1000) + '\n' +
     'song ' + (Q.idx + 1) + '/' + Q.order.length + ' ' + (s ? s.title : '-') + ' · ' + fmt(el.currentTime) + ' / ' + (isFinite(el.duration) ? fmt(el.duration) : '?') +
     ' · played ' + st.songs + ' · skipped ' + st.skips + ' · next ' + (PL.next ? PL.next.song.title : (PL.preparing ? 'preparing' : '-')) + '\n' +
-    'scene ' + SCN.name + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
+    'scene ' + SCN.name + (CINE.on ? ' · CINEMATIC · ' + CINE.part + ' · cam z ' + CINE.z.toFixed(3) + (SCN.textBox ? ' · title detected' : '') : ' · classic') + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
     'render ' + st.fps + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · tier ' + (qMode === 'auto' ? 'AUTO ' : '') + T.name + ' · canvas ' + cv.width + 'x' + cv.height + '\n' +
     'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · errors ' + st.glErrors + ' · res ' + JSON.stringify(resCounts()) + '\n' +
     'director ' + D.phase + ' · light ' + D.light.toFixed(2) + ' · drops auto ' + D.autoN + ' / manual ' + D.manN + ' · intensity ' + D.inten.toFixed(2) + '\n' +
@@ -1714,6 +1903,8 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab);
   if (b.dataset.tab === 'system') sysInfo();
 });
+$('visual').value = VIS.cinema ? 'cinema' : 'classic';
+$('visual').onchange = () => { VIS.cinema = $('visual').value === 'cinema'; try { localStorage.setItem('desync.visual', VIS.cinema ? 'cinema' : 'classic'); } catch(e){} };
 $('inten').oninput = () => { $('intenV').textContent = (+$('inten').value).toFixed(2); };
 $('stopMode').onchange = () => { $('stopN').hidden = $('stopMode').value !== 'songs'; $('stopT').hidden = $('stopMode').value !== 'time'; };
 $('imp').onchange = e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) importFiles(f); };
@@ -1833,7 +2024,7 @@ async function sysInfo(){
   const j = journalRead(); if (j) offerResume(j);
   window.DS = { LIB, Q, PL, D, F, st, RES, resCounts, begin, stopShow, skip, setPause, importFiles, loadLibrary, refreshUI, dbAll, dbPut, dbDel, fsRemove,
     journalRead, benchmark, get running(){ return running; }, get A(){ return A; }, get G(){ return G; }, get glOK(){ return glOK; }, get BENCH_RESULT(){ return BENCH_RESULT; },
-    get lastReport(){ return lastReport; }, PRB, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog };
+    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog };
 })();
 </script>
 </body>
