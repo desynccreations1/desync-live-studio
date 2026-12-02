@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#000000">
 <title>DESYNC LIVE STUDIO</title>
 <!--
-  DESYNC LIVE STUDIO · M1 · M1.1 1.1.2
+  DESYNC LIVE STUDIO · M1 · M1.1 1.1.3
   One engine for every song and artwork. Auto DJ, Manual DJ, Library, Broadcast view.
   - Audio: the A2.1 graph (element -> song gain -> bus -> analyser -> destination, L/R splitter) and its
     recovery logic are preserved; only the 'ended' callback now advances the queue.
@@ -98,7 +98,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="tools" hidden>
   <button id="tSkip">Skip ▶▶</button><button id="tPause">Pause</button><button id="tDrop">Cinematic event</button><button id="tOrig">CINEMATIC</button>
   <button data-l="fog">Fog</button><button data-l="debris">Particles</button><button data-l="vortex">Vortex</button>
-  <button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
+  <button data-l="soul">Soul</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
 </div>
 <div id="panel" hidden><div class="box">
   <button id="pSkip">Skip song</button><button id="pPause">Pause</button><button id="pHud">Diagnostics</button>
@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.2</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.3</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -121,6 +121,9 @@ label.ck{display:flex;gap:6px;align-items:center}
       <div class="row"><b>Scheduled end</b><select id="stopMode"><option value="none">None (play forever)</option><option value="songs">After N songs</option><option value="time">At a clock time</option></select>
         <input id="stopN" type="number" min="1" value="12" style="width:80px" hidden><input id="stopT" type="time" value="23:00" hidden></div>
       <div class="row"><b>Visuals</b><select id="visual"><option value="cinema">Cinematic (M1.1)</option><option value="classic">Classic (M1, fallback)</option></select></div>
+      <div class="row"><b>Magnetic Soul</b><label class="ck"><input type="checkbox" id="soulOn"> On</label>
+        <select id="soulPlace"><option value="auto">Auto position</option><option value="right">Right</option><option value="left">Left</option></select>
+        <b>Size</b><input type="range" id="soulScale" min="0.6" max="1.3" step="0.05" value="1"><b>Intensity</b><input type="range" id="soulInten" min="0.4" max="1.5" step="0.05" value="1"></div>
       <div class="row"><b>Quality</b><select id="qual"><option value="auto">Auto</option><option value="0">Low</option><option value="1">Medium</option><option value="2">High</option><option value="3">Ultra</option></select>
         <b>Intensity</b><input type="range" id="inten" min="0.5" max="1.5" step="0.05" value="1"><span id="intenV">1.00</span></div>
       <div class="row">
@@ -173,7 +176,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.1 1.1.2';
+const VERSION = 'M1.1 1.1.3';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -545,7 +548,7 @@ const TIERS = [ { name:'LOW',    scale:0.5,  dust:1536,  shards:24, fog:1 },
                 { name:'HIGH',   scale:0.7,  dust:6144,  shards:40, fog:3 },
                 { name:'ULTRA',  scale:0.75, dust:8192,  shards:48, fog:3 } ];
 /* independent visual layers (preview toolbar) */
-const LAY = { fog:true, debris:true, vortex:true, camera:true, parallax:true, env:true, sky:true, original:false };
+const LAY = { fog:true, debris:true, vortex:true, camera:true, parallax:true, env:true, sky:true, original:false, soul:true };
 const MAX_DUST = 10240, MAX_SHARDS = 200;
 let qMode = 'auto', tier = 1, G = null, glOK = false, glFatal = false, glErrRun = 0, disposing = false, lastGlErr = '-';
 const ftimes = new Float32Array(120); let fpos = 0, jankWin = 0, cleanWin = 0;
@@ -692,6 +695,7 @@ const VS_SH = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed; layout(location=2) in float aSize;
 uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uTravel, uOrbit, uInflow, uPortalR, uKick, uSzK;
+uniform sampler2D uProt; uniform vec4 uCamV; uniform vec2 uRes; uniform float uArtAspect, uProtOn;
 uniform vec3 uCamPos, uPortal; uniform vec2 uShake;
 out vec2 vLc; out float vDepth; out vec4 vSeed; out vec2 vTilt; out float vHit; out float vGlow; out vec2 vToL;
 ${PROF}
@@ -733,6 +737,15 @@ void main(){
   p += dir * pr * (2.5 + aSeed.y*3.5) * uExpl;
   p.y += uGrav * (0.6 + aSeed.w*0.8);
   vec3 v = p - uCamPos; float z = max(v.z, 0.6);
+  if (uProtOn > 0.5){
+    sz = min(sz, (fam == 0 ? 0.06 : 0.045)*z*uTan);                     // projected radius <= 3 % / 2.25 % of the frame height
+    sz *= smoothstep(2.4, 4.0, z);                                        // nothing comes close to the lens
+    vec2 c0 = v.xy/(z*uTan); c0.x /= uAspect; vec2 uc = c0*0.5 + 0.5;    // screen position of the fragment centre
+    sz *= smoothstep(0.03, 0.12, uc.x)*smoothstep(0.03, 0.12, 1.0 - uc.x)*smoothstep(0.03, 0.12, uc.y)*smoothstep(0.03, 0.12, 1.0 - uc.y);
+    float sa = uRes.x/uRes.y; vec2 au = uc;
+    if (uArtAspect > sa) au.x = (au.x - 0.5)*sa/uArtAspect + 0.5; else au.y = (au.y - 0.5)*uArtAspect/sa + 0.5;
+    sz *= 1.0 - smoothstep(0.02, 0.25, textureLod(uProt, (au - 0.5)/uCamV.z + uCamV.xy, 1.0).r);   // never over typography
+  }
   float ang2 = aSeed.x*6.283 + uTravel*spinK*(0.12 + 0.25*aSeed.y) + t*0.05 + pr*aSeed.z*7.0;
   mat2 R = mat2(cos(ang2), -sin(ang2), sin(ang2), cos(ang2));
   vec2 sp = (v.xy + R*(corner*sz*smoothstep(1.0, 2.2, z))) / (z*uTan);   // shards never fill the lens
@@ -748,14 +761,14 @@ const FS_SH = `#version 300 es
 precision highp float;
 in vec2 vLc; in float vDepth; in vec4 vSeed; in vec2 vTilt; in float vHit; in float vGlow; in vec2 vToL;
 uniform sampler2D uArt, uNoise;
-uniform float uLight, uCore, uVortex; out vec4 o;
+uniform float uLight, uCore, uVortex; uniform vec3 uRim; out vec4 o;
 uniform sampler2D uProt; uniform vec4 uCamV; uniform vec2 uRes; uniform float uArtAspect, uProtOn;
 void main(){
   if (uProtOn > 0.5){
     vec2 uv = gl_FragCoord.xy/uRes; float sa = uRes.x/uRes.y;
     if (uArtAspect > sa) uv.x = (uv.x-0.5)*sa/uArtAspect + 0.5; else uv.y = (uv.y-0.5)*uArtAspect/sa + 0.5;
     if (texture(uProt, (uv - 0.5)/uCamV.z + uCamV.xy).r > 0.12) discard;
-    vec2 sc = gl_FragCoord.xy/uRes; if (sc.y < 0.22 || sc.y > 0.84 || sc.x < 0.1 || sc.x > 0.9) discard;
+
   }
   // convex silhouette from 5 half-planes; remember which face is nearest (for the bevel normal)
   float m = 1.0; vec2 en = vec2(0.0);
@@ -789,6 +802,7 @@ void main(){
   vec3 col = alb * (amb + key*diff*1.4) + key*spec*0.1*(0.3 + al);
   col *= 1.0 - 0.45*bev*(1.0 - diff);                           // edges turned away from the light fall into shadow
   col += vec3(1.0, 0.6, 0.28) * vHit * bev * diff * 0.12;       // brief heat on the impact faces only
+  col += uRim * bev * (0.35 + 0.65*vGlow) * 0.35 * uLight;      // 1.1.3: rim light from the vortex (3-D read, palette-coloured)
   col = mix(col, haze*uLight*0.8, smoothstep(4.0, 15.0, vDepth)*0.7);   // aerial perspective
   o = vec4(col, 1.0);
 }`;
@@ -1009,7 +1023,7 @@ function render(now){
   gl.uniform1f(u.uLight, env ? D.light : 1); gl.uniform1f(u.uCore, env ? D.core : 0); gl.uniform1f(u.uVortex, vortex);
   gl.uniform1i(u.uArt, 0); gl.uniform1i(u.uNoise, 1);
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, G.tProt); gl.uniform1i(u.uProt, 3); gl.activeTexture(gl.TEXTURE0);
-  gl.uniform1f(u.uProtOn, cine ? 1 : 0); gl.uniform1f(u.uSzK, cine ? CINE.shardK : 1); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect); gl.uniform4f(u.uCamV, camOn ? CINE.vcx : 0.5, camOn ? CINE.vcy : 0.5, camOn ? CINE.z : 1.02, 0);
+  gl.uniform1f(u.uProtOn, cine ? 1 : 0); const vp0 = (cine && SCN.vpal) ? SCN.vpal.main : [0, 0, 0]; gl.uniform3f(u.uRim, vp0[0], vp0[1], vp0[2]); gl.uniform1f(u.uSzK, cine ? CINE.shardK : 1); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect); gl.uniform4f(u.uCamV, camOn ? CINE.vcx : 0.5, camOn ? CINE.vcy : 0.5, camOn ? CINE.z : 1.02, 0);
   gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cine ? Math.round(nS*0.5) : nS);
   }
   if (LAY.debris){
@@ -1024,7 +1038,9 @@ function render(now){
   gl.uniform1f(v.uLight, env ? D.light : 1); gl.uniform3f(v.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(v.uShake, shk[0], shk[1]);
   gl.drawArrays(gl.POINTS, 0, nD);
   }
-  gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+  gl.depthMask(true); gl.disable(gl.BLEND);
+  soulDraw(gl, W, H, now);                                   // 1.1.3: Magnetic Soul (optional module, own program)
+  gl.bindVertexArray(null);
 }
 
 
@@ -1045,10 +1061,47 @@ function accentOf(img){
     const idx = px.map((q, i) => [q[0], i]).sort((a, b) => b[0] - a[0]).slice(0, Math.max(1, px.length*0.08 | 0));
     let fx = 0, fy = 0, fw = 0; idx.forEach(([l, i]) => { const cx0 = ((i % 64) + 0.5)/64 - 0.5, cy0 = (((i/64) | 0) + 0.5)/36 - 0.5, w = l*l*Math.exp(-(cx0*cx0 + cy0*cy0)/0.06); fx += w*((i % 64) + 0.5)/64; fy += w*(((i/64) | 0) + 0.5)/36; fw += w; });
     SCN.focus = fw > 0 ? [clamp(fx/fw, 0.33, 0.67), clamp(fy/fw, 0.3, 0.68)] : [0.5, 0.45];
+    SCN.vpal = vortexPalette(px);
+    // detail map (64x36 gradient magnitude, mean = 1): titles, faces and buildings are busy; sky, haze and water are calm
+    const ed = new Float32Array(64*36); let es = 0;
+    for (let y = 1; y < 35; y++) for (let x = 1; x < 63; x++){ const L = (xx, yy) => px[yy*64 + xx][0];
+      const gx = L(x + 1, y) - L(x - 1, y), gy = L(x, y + 1) - L(x, y - 1), g = Math.sqrt(gx*gx + gy*gy); ed[y*64 + x] = g; es += g; }
+    es /= 62*34; for (let i = 0; i < ed.length; i++) ed[i] /= Math.max(es, 1e-6); SCN.edge = ed;
     px.sort((a, b) => b[0] - a[0]); const top = px.slice(0, Math.max(1, px.length/10 | 0));
     let r = 0, gg = 0, b = 0; top.forEach(p => { r += p[1]; gg += p[2]; b += p[3]; });
     const m = Math.max(r, gg, b, 1); return [r/m, gg/m, b/m];
   } catch(e){ return [0.92, 0.9, 0.86]; }
+}
+/* 1.1.3 · VORTEX PALETTE: the colour of the artwork's light, not the colour of its whitest pixels.
+   Every lit pixel votes for its hue with weight saturation^1.5 x brightness (white, grey and black pixels barely vote);
+   the strongest hue family becomes the vortex colour, a second distinct family (if strong enough) the secondary.
+   An artwork with almost no colour (PAOK) gets platinum. No per-song code. */
+function vortexPalette(px){
+  const NB = 24, H = new Float64Array(NB), R = [], G2 = [], B = [];
+  for (let k = 0; k < NB; k++){ R.push(0); G2.push(0); B.push(0); }
+  let chroma = 0, tot = 0;
+  for (const q of px){
+    const r = q[1]/255, g = q[2]/255, b = q[3]/255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = q[0]/255;
+    tot += l; if (mx < 0.18) continue;
+    const s = (mx - mn)/Math.max(mx, 1e-6), w = Math.pow(s, 1.5) * mx * (0.4 + l);
+    if (s < 0.12) continue;
+    let h = mx === r ? ((g - b)/(mx - mn)) % 6 : mx === g ? (b - r)/(mx - mn) + 2 : (r - g)/(mx - mn) + 4; h = (h/6 + 1) % 1;
+    const k = Math.floor(h*NB) % NB; H[k] += w; R[k] += r*w; G2[k] += g*w; B[k] += b*w; chroma += w;
+  }
+  const fam = c => { let k0 = 0; for (let k = 1; k < NB; k++) if (c[k] > c[k0]) k0 = k; return k0; };
+  const pick = k0 => { let w = 0, r = 0, g = 0, b = 0; for (let d = -1; d <= 1; d++){ const k = (k0 + d + NB) % NB; w += H[k]; r += R[k]; g += G2[k]; b += B[k]; }
+    const m = Math.max(r, g, b, 1e-9); let c = [r/m, g/m, b/m];
+    const mn = Math.min(...c); if (1 - mn < 0.5){ c = c.map(v => 1 - (1 - v)*0.5/Math.max(1 - mn, 1e-3)); }   // keep enough colour to read as a colour
+    return { c, w }; };
+  const platinum = [0.84, 0.89, 0.97];
+  if (chroma / Math.max(tot, 1e-6) < 0.05) return { main: platinum, second: [0.95, 0.97, 1.0], kind:'platinum' };
+  const k1 = fam(H), p1 = pick(k1), H2 = H.slice();
+  for (let d = -4; d <= 4; d++) H2[(k1 + d + NB) % NB] = 0;
+  const k2 = fam(H2), p2 = H2[k2] > 0.22*H[k1] ? pick(k2) : null;
+  // a soft blend with platinum keeps the effect luminous instead of neon; the secondary falls back to a lighter tint
+  const main = p1.c.map((v, i) => v*0.85 + platinum[i]*0.15);
+  const second = p2 ? p2.c.map((v, i) => v*0.8 + platinum[i]*0.2) : main.map(v => 0.55 + 0.45*v);
+  return { main, second, kind:'hue ' + Math.round((k1 + 0.5)/NB*360) + (p2 ? ' + ' + Math.round((k2 + 0.5)/NB*360) : '') };
 }
 let fallbackArtURL = null;
 function fallbackCanvas(){
@@ -1061,8 +1114,9 @@ function applyScene(song, img){
   const preset = song && song.scene === 'gravity';
   SCN.portal = !!preset; SCN.name = preset ? 'Gravity Collapse (preset)' : 'Universal';
   SCN.wave = preset ? [1.0, 0.82, 0.52] : accentOf(img);
+  if (preset || !img) SCN.vpal = { main:[1.0, 0.8, 0.5], second:[1.0, 0.9, 0.7], kind:'preset' };
   let ti = null; try { ti = img ? textMask(img) : null; } catch(e){ log('text detection failed: ' + e.message); }
-  SCN.textCanvas = ti ? ti.canvas : null; SCN.textBox = ti ? ti.box : null;
+  SCN.textCanvas = ti ? ti.canvas : null; SCN.textBox = ti ? ti.box : null; SCN.stroke = ti ? ti.stroke : null;
   CINE.on = !preset && VIS.cinema; cineInit(song, img, ti);
   SCENE = preset ? parseScene(song.sceneParams || '') : UNIVERSAL_SCENE.slice();
   if (G && glOK){ try { setSceneTextures(); } catch(e){ log('scene textures failed: ' + e.message); useFallback(true, 'texture upload failed'); } }
@@ -1091,7 +1145,7 @@ uniform sampler2D uArt, uNoise, uProt;
 uniform vec2 uRes, uHazeDir; uniform vec4 uCamV; uniform vec3 uAccent;
 uniform float uArtAspect, uLight, uSat, uBloom, uBloomThr, uSweepPos, uSweepAng, uSweepAmt, uShimmer, uShimT,
               uHaze, uHazeT, uContrast, uWarm, uVig, uOriginal, uPulse;
-uniform vec3 uVC; uniform vec2 uWave, uShk; uniform float uVort, uVSw, uVIn, uVTw, uKickP, uFlash;
+uniform vec3 uVC, uVCol, uVCol2; uniform vec2 uWave, uShk; uniform float uVort, uVSw, uVIn, uVTw, uKickP, uFlash;
 out vec4 o;
 vec2 coverFit(vec2 a, float sa){
   if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
@@ -1134,7 +1188,7 @@ void main(){
   float ang = atan(dv.y, dv.x);
   if (uVort > 0.001 && rr < 2.5){
     float bands = smoothstep(0.35, 1.0, sin(ang*3.0 + log(rr + 0.03)*6.0 - uVSw));
-    vec3 vcol = uAccent;
+    vec3 vcol = uVCol;
     if (rr < 1.35){                                                                     // the expensive part only inside the vortex
       float m = (1.0 - smoothstep(0.5, 1.35, rr)) * smoothstep(0.0, 0.22, rr);
       float tw = uVTw * (1.0 - min(rr/1.4, 1.0)) * 1.6 + uVSw*0.25;
@@ -1143,12 +1197,13 @@ void main(){
       vec3 sw = textureLod(uArt, vc + dvr/vec2(uArtAspect, 1.0), 4.5).rgb;
       float tun = textureLod(uNoise, vec2(ang*0.159155, 0.25/(rr + 0.12) + uVIn*0.35), 2.0).r;
       float smoke = smoothstep(0.42, 0.8, tun);
-      vcol = mix(sw*1.5 + 0.03, uAccent, 0.35);
+      vec3 arm = mix(uVCol, uVCol2, smoothstep(0.2, 1.1, rr));                      // the vortex's own palette, inner -> outer
+      vcol = mix(sw*1.5 + 0.03, arm, 0.6);
       float e = uVort + 0.9*uKickP;
       col += vcol * (bands*0.55 + smoke*0.85) * m * e * 0.42 * free;                  // spiral arms + smoke tunnel
       col += sw * m * smoothstep(0.0, 1.0, uVort) * 0.18 * free;                       // the artwork's own light, swirling
-      col += uAccent * exp(-rr*rr*7.0) * (0.12*uVort + 0.45*uKickP + 0.8*uFlash) * free; // the core breathes on every beat
-    } else vcol = mix(wide*1.5 + 0.03, uAccent, 0.35);
+      col += mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash) * exp(-rr*rr*7.0) * (0.12*uVort + 0.45*uKickP + 0.8*uFlash) * free; // core (desaturated when it flashes: no saturated-red flash)
+    } else vcol = mix(wide*1.5 + 0.03, uVCol2, 0.6);
     float wf = (rr - uWave.x)/0.16;                                                     // kick pressure wave: a spiral-shaped
     col += vcol * exp(-wf*wf) * uWave.y * (0.35 + 0.65*bands) * (1.0 - smoothstep(1.2, 2.5, rr)) * 0.55 * free;   // front, never a plain ring
   }
@@ -1156,7 +1211,7 @@ void main(){
     float rs = rr * uVC.z;
     float tear = textureLod(uNoise, vec2(ang*0.31831, rs*0.5 - uShk.x*0.3), 1.0).r;
     float sf = (rs - uShk.x)/(0.035 + 0.03*tear);
-    col += (uAccent*0.7 + 0.3) * exp(-sf*sf) * uShk.y * (0.5 + 0.8*tear) * free;
+    col += mix(mix(uVCol, uVCol2, tear), vec3(1.0, 0.95, 0.86), 0.4) * (0.9 + 0.3*tear) * exp(-sf*sf) * uShk.y * (0.5 + 0.8*tear) * free;
   }
   // 5. atmosphere: drifting volumetric haze through dark and quiet regions, coloured by the artwork itself
   float quiet = 1.0 - smoothstep(0.015, 0.09, abs(l - ls));
@@ -1191,6 +1246,7 @@ function textMask(img){
     for (let k = -3; k <= 3; k++){ const yy = y + k; if (yy < 0 || yy >= H) continue; const v = L[yy*W + x] - m9[yy*W + x]; const sg = v > 0.06 ? 1 : v < -0.06 ? -1 : 0; if (sg && vprev && sg !== vprev) vch++; if (sg) vprev = sg; }
     st[i] = (ch >= 4 && vch >= 1 && con > 0.16) ? 1 : 0; }
   const dn = box(st, 3), bin = new Uint8Array(N); for (let i = 0; i < N; i++) bin[i] = dn[i] > 0.30 ? 1 : 0;
+  out.stroke = dn;                                    // raw letter-stroke density (also script fonts the title filter rejects)
   // connected clusters; a title is a wide, short, dense band (a line of letters), not foliage, fur or crowds
   const lab = new Int32Array(N).fill(-1), comps = [];
   for (let i = 0; i < N; i++){ if (!bin[i] || lab[i] >= 0) continue;
@@ -1212,7 +1268,7 @@ function textMask(img){
 const CINE = { on:false, seed:1, cx:0.5, cy:0.5, z:1.04, vx:0, vy:0, vz:0, shot:{ x:0.5, y:0.5, z:1.04 }, zSec:1.04, nextShot:0, coolT:0,
   Sslow:0.5, shimT:0, hazeT:0, sweepPos:-1.4, sweepSpd:0.05, sweepAng:0.5, warmDir:1, part:'motes', wind:[0.6, -0.05, -0.6], box:null,
   zMax:1.08, bloom:0.3, prog:0, haze:0.6, swell:0, rnd:Math.random, drift:[0, 0, 0, 0], lastDrop:-1, shots:0, cuts:0,
-  vcx:0.5, vcy:0.5, vc:[0.5, 0.45, 0.26], vs:[0.5, 0.45, 0.26], vort:0, vSw:0, vIn:0, vTw:0, kickP:0, shardK:0, wave:[0, 0], shk:[0, 0], flash:0, bl:0, beatAmp:0 };
+  vcx:0.5, vcy:0.5, vc:[0.5, 0.45, 0.26], vs:[0.5, 0.45, 0.26], vort:0, vSw:0, vIn:0, vTw:0, kickP:0, accA:0, shardK:0, wave:[0, 0], shk:[0, 0], flash:0, bl:0, beatAmp:0 };
 function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function hashStr(s){ let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 /* allowed view-centre range for a zoom: inside the image and keeping the detected typography fully in frame */
@@ -1248,6 +1304,34 @@ function cineInit(song, img, textInfo){
    after a long hold (18-30 s), always somewhere new, and reached with a critically damped spring - no overshoot, no
    back-and-forth. Zoom belongs to the SECTION (wide when calm, closer when intense) and changes only when the section
    does; between shots the camera only pans and drifts very slowly. A drop is a CUT to a close shot of the vortex. */
+/* 1.1.3 · THREE LEVELS OF RESPONSE. Level 1 = every beat (beat clock). Level 3 = drop (break -> return, the director).
+   LEVEL 2 = POWERFUL ACCENT: a beat that clearly stands out from THIS song's own beats - louder than the last seconds,
+   a crash/high-frequency burst, bass surging, or the groove returning after a short stop (shorter than a drop break).
+   Scored ~150 ms after the beat (the audio features are measured then), against an adaptive threshold (running mean +
+   2.2 x spread of the song's beat scores), with its own cooldown (>= 3 s and >= 6 beats). No per-song timestamps. */
+const EV = { beats:-1, pend:0, pendT:0, sc:1, scV:0.5, accT:-1e9, lvl:0, cool:0, n:0, lastBeat:0, gapS:0, scLast:0, thrLast:0 };
+function evReset(){ EV.beats = -1; EV.pend = 0; EV.sc = 1; EV.scV = 0.5; EV.accT = -1e9; EV.cool = 0; EV.nb = 0; EV.lastBeat = 0; }
+function musicEvents(now, dt){
+  if (F.beats !== EV.beats){ const first = EV.beats < 0; EV.beats = F.beats;
+    if (!first){ EV.gapS = EV.lastBeat ? (now - EV.lastBeat)/1000 : 0; EV.lastBeat = now; EV.pend = 1; EV.pendT = now + 150; } }
+  if (EV.pend && now >= EV.pendT){
+    EV.pend = 0; EV.nb = (EV.nb || 0) + 1;
+    const lg = (x, y) => 10*Math.log10(Math.max(x, 1e-12)/Math.max(y, 1e-12));
+    const lift = lg(F.Es, F.E8), hi = lg(F.hS, F.h8), bass = lg(F.bS, F.b30);
+    const per = F.period || 0.5, ret = (EV.gapS > Math.max(1.1, 2.2*per) && EV.gapS < 3.5) ? 1 : 0;   // groove returns after a short stop
+    const sc = 0.55*Math.max(0, lift) + 0.3*Math.max(0, hi) + 0.35*Math.max(0, bass) + 2.5*ret;
+    const thr = Math.max(EV.sc + 2.2*Math.sqrt(EV.scV), 2.2);
+    EV.scLast = sc; EV.thrLast = thr;
+    const inDrop = D.dropDt >= 0 && D.dropDt < 6;
+    if (EV.nb > 8 && !inDrop && now > EV.cool && F.groove > 0.3 && sc > thr){
+      EV.accT = now; EV.lvl = clamp(0.6 + 0.4*(sc - thr)/thr, 0.6, 1); EV.cool = now + Math.max(3000, 6000*per); EV.n++;
+      log('ACCENT · level 2 · score ' + sc.toFixed(1) + ' / threshold ' + thr.toFixed(1) + (ret ? ' · groove returns' : ''));
+    }
+    const a = EV.nb < 8 ? 0.25 : 0.06; EV.sc += (sc - EV.sc)*a; EV.scV += ((sc - EV.sc)*(sc - EV.sc) - EV.scV)*a;
+  }
+  const age = (now - EV.accT)/1000;
+  EV.a = age >= 0 && age < 3 ? EV.lvl*Math.exp(-age/0.9) : 0;
+}
 function camShot(now, why){
   const rnd = CINE.rnd, r = camRange(CINE.zSec);
   const tx = 1 - CINE.vc[1];                                        // vortex in texture coordinates (y up)
@@ -1293,18 +1377,22 @@ function cineUpdate(now, dt){
   CINE.cx = r.x0 <= r.x1 ? clamp(CINE.cx, r.x0, r.x1) : 0.5; CINE.cy = r.y0 <= r.y1 ? clamp(CINE.cy, r.y0, r.y1) : 0.5;
   // ---- beat: one clock drives light, vortex core, swirl, pressure wave, particles and air (tempo-locked, latency-compensated)
   const beat = F.bPulse * (0.55 + 0.45*F.bStr) * kick;
-  CINE.kickP = beat * fast * (1 - 0.6*acc);
+  CINE.accA = EV.a || 0;                                             // LEVEL 2 accent envelope
+  CINE.kickP = beat * fast * (1 - 0.6*acc) + 0.6*CINE.accA;
   const bAge = (now - F.beatT)/1000;
   CINE.wave = (bAge >= 0 && bAge < 0.75 && kick > 0.3) ? [bAge*3.0, (1 - bAge/0.75)*(0.55 + 0.45*F.bStr)*kick*fast*(1 - 0.5*acc)] : [0, 0];
+  const aAge = (now - EV.accT)/1000;                                 // accent: a larger, faster pressure wave
+  if (aAge >= 0 && aAge < 1.1){ const w2 = (1 - aAge/1.1)*1.5*EV.lvl; if (w2 > CINE.wave[1]) CINE.wave = [aAge*3.6, w2]; }
   // beat light: <= 16 % brighter on each beat below 150 BPM (<= 3 beats/s, WCAG 2.3.1), half above; never during a build
   CINE.bl = 0.16 * fast * beat * (1 - acc);
   // ---- vortex: the director's Gravity Collapse dynamics (implosion on builds, flash + collapse on drops, recovery)
   CINE.swell += ((0.5 + F.lift*0.5) - CINE.swell)*(1 - Math.exp(-dt/1.5));
   const style = kick > 0.5 ? 1 : 0.55 + 0.45*CINE.swell;            // ballads/orchestral: the vortex follows swells, not kicks
   CINE.vort = style * (D.vortex + 0.25*kick*en);
-  CINE.shardK += (0.6*clamp((kick - 0.25)/0.6, 0, 1) - CINE.shardK)*(1 - Math.exp(-dt/2.5));   // debris only with a beat (none in ballads/breaks), shrinks smoothly
+  CINE.shardK += (0.8*clamp((kick - 0.25)/0.6, 0, 1) - CINE.shardK)*(1 - Math.exp(-dt/2.5));   // debris only with a beat (none in ballads/breaks), shrinks smoothly
   CINE.vTw = D.twist;
-  CINE.vSw += dt*(0.6*D.sp.sw + 0.3) + 3.2*beat*dt;                 // every beat throws the spiral forward
+  CINE.vSw += dt*(0.6*D.sp.sw + 0.3) + 3.2*beat*dt + 6*CINE.accA*dt;  // every beat throws the spiral forward, accents further
+  D.ph.tr += 2.5*CINE.accA*dt;                                        // accent: debris accelerates
   CINE.vIn = D.ph.inf;
   const dd = D.dropDt;
   CINE.shk = (dd >= 0 && dd < 1.8) ? [dd*1.25, Math.pow(1 - dd/1.8, 1.5)*1.1*Math.min(D.inten, 1.2)] : [0, 0];
@@ -1316,13 +1404,13 @@ function cineUpdate(now, dt){
   CINE.vs = [bx, 1 - by, CINE.vc[2]*CINE.z*(aa > sa ? 1 : sa/aa)];
   // ---- light & air (kept from 1.1.1: George liked the clouds, rain, haze and particles)
   const accent = kick > 0.5 ? 0.10*beat : 0.18*CINE.swell;
-  CINE.bloom = 0.20 + 0.25*en + accent + 0.35*aft + 0.12*acc + 0.35*CINE.flash;
+  CINE.bloom = 0.20 + 0.25*en + accent + 0.35*aft + 0.12*acc + 0.35*CINE.flash + 0.12*CINE.accA;
   CINE.bloomThr = 0.66 - 0.08*en;
   CINE.shimmer = 0.35 + 0.9*hiF + 0.3*aft; CINE.shimT += dt*(0.5 + 2.2*hiF + 1.2*tempo);
   CINE.sweepPos += dt*(CINE.sweepSpd*(0.7 + en) + 0.25*aft); if (CINE.sweepPos > 1.6) CINE.sweepPos = -1.6;
   CINE.sweepAmt = 0.08 + 0.12*en + 0.2*aft;
   const hazeT = clamp(0.95 - 0.45*en + 0.25*(1 - kick) - 0.6*aft + 0.25*acc, 0.15, 1.15); CINE.haze += (hazeT - CINE.haze)*(1 - Math.exp(-dt/(aft > 0.3 ? 0.6 : 2)));
-  CINE.hazeT += dt*(0.018 + 0.05*en + 0.04*tempo + 0.08*acc) + 0.02*beat*dt;
+  CINE.hazeT += dt*(0.018 + 0.05*en + 0.04*tempo + 0.08*acc) + 0.02*beat*dt + 0.3*CINE.accA*dt;
   CINE.prog = A && isFinite(A.el.duration) && A.el.duration > 0 ? A.el.currentTime / A.el.duration : 0;
   CINE.contrast = 0.12 + 0.22*en + 0.1*aft; CINE.warm = CINE.warmDir*0.05*CINE.prog + 0.02*en; CINE.vig = 0.16 + 0.12*(1 - en) + 0.10*acc;
 }
@@ -1342,11 +1430,177 @@ function cineBg(W, H, now){
   gl.uniform1f(u.uSweepPos, CINE.sweepPos); gl.uniform1f(u.uSweepAng, CINE.sweepAng); gl.uniform1f(u.uSweepAmt, env ? CINE.sweepAmt : 0);
   gl.uniform1f(u.uHaze, LAY.fog ? CINE.haze : 0); gl.uniform1f(u.uHazeT, CINE.hazeT); gl.uniform2f(u.uHazeDir, CINE.hazeDir ? CINE.hazeDir[0] : 1, CINE.hazeDir ? CINE.hazeDir[1] : 0);
   gl.uniform1f(u.uContrast, env ? CINE.contrast : 0); gl.uniform1f(u.uWarm, env ? CINE.warm : 0); gl.uniform1f(u.uVig, CINE.vig || 0.18);
-  gl.uniform3f(u.uVC, CINE.vc[0], CINE.vc[1], CINE.vc[2]);
+  gl.uniform3f(u.uVC, CINE.vc[0], CINE.vc[1], CINE.vc[2]*(1 + 0.35*CINE.accA));            // a powerful accent expands the vortex
+  const vp = SCN.vpal || { main:[0.84, 0.89, 0.97], second:[0.95, 0.97, 1] };
+  gl.uniform3f(u.uVCol, vp.main[0], vp.main[1], vp.main[2]); gl.uniform3f(u.uVCol2, vp.second[0], vp.second[1], vp.second[2]);
   gl.uniform1f(u.uVort, vo ? CINE.vort : 0); gl.uniform1f(u.uVSw, CINE.vSw); gl.uniform1f(u.uVIn, CINE.vIn); gl.uniform1f(u.uVTw, CINE.vTw);
   gl.uniform1f(u.uKickP, vo ? CINE.kickP : 0); gl.uniform2f(u.uWave, CINE.wave[0], vo ? CINE.wave[1] : 0);
   gl.uniform2f(u.uShk, CINE.shk[0], vo ? CINE.shk[1] : 0); gl.uniform1f(u.uFlash, vo ? CINE.flash : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ================= 1.1.3 · DESYNC MAGNETIC SOUL =================
+   A living crystalline organism made only of particles (the particles ARE the object). Every particle keeps a permanent
+   rest position and identity; music pushes them radially outward and three magnetic springs (fast / medium / slow) pull
+   the same particles back. Positions are computed on the GPU from (rest position, seed, 6 shared spring values): one
+   draw call, no per-frame allocation, no per-particle CPU work, no second audio path. It consumes ONLY the engine's own
+   features: beat clock (F.beats/F.beatT), kick strength, bass/mid/high, section intensity, build-up, LEVEL 2 accents and
+   LEVEL 3 drops. If disabled, nothing is drawn and nothing else changes. */
+const SOUL = { on:true, place:'auto', scale:1, inten:1, x:0.885, y:0.52, h:0.42, side:'right',
+  E:[0, 0, 0], V:[0, 0, 0], rot:0, sw:0, swV:0, breath:0, comp:0, gain:0.85, lastBeats:-1, lastAcc:-1e9, lastDrop:-1,
+  kicks:0, accents:0, drops:0, n:0, costMs:0, drawn:0 };
+try { const s = JSON.parse(localStorage.getItem('desync.soul') || '{}'); ['on', 'place', 'scale', 'inten'].forEach(k => { if (s[k] !== undefined) SOUL[k] = s[k]; }); } catch(e){}
+function soulSave(){ try { localStorage.setItem('desync.soul', JSON.stringify({ on:SOUL.on, place:SOUL.place, scale:SOUL.scale, inten:SOUL.inten })); } catch(e){} }
+const SOUL_N = [700, 1100, 1600, 2200];                      // per quality tier (LOW .. ULTRA); the silhouette survives at every tier
+const VS_SOUL = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aRest; layout(location=1) in vec4 aSeed;
+uniform vec4 uE; uniform vec4 uPlace; uniform float uTime, uRot, uSwirl, uPt, uBreath;
+uniform sampler2D uProt; uniform vec4 uCamV; uniform vec2 uRes; uniform float uArtAspect, uProtOn;
+out float vA; out float vTone; out float vTint; out float vK;
+void main(){
+  vec3 p = aRest.xyz, s = aSeed.xyz;
+  vec3 dir = normalize(vec3(p.x, p.y*0.45, p.z) + (s - 0.5)*0.35 + vec3(0.0, 0.0, 1e-4));
+  float w = 0.3 + 0.7*aRest.w;                                           // outer particles travel further
+  float e = uE.x*(1.25 - 0.5*s.y) + uE.y*(0.6 + 0.7*s.x) + uE.z*(0.35 + 1.3*s.z);   // three magnetic springs, own mix per particle
+  p += dir * e * w;
+  p *= 1.0 - uE.w*0.28*(0.5 + 0.5*s.x);                                  // magnetic compression during build-ups
+  p.xz *= 1.0 + uBreath*(0.7 + 0.3*sin(uTime*1.1 + s.x*6.283));         // breathing
+  p += 0.010*vec3(sin(uTime*0.71 + s.x*40.0), sin(uTime*0.53 + s.y*37.0)*0.6, sin(uTime*0.61 + s.z*29.0));   // inner life
+  float a = uRot + uSwirl*(0.4 + 0.9*s.y)*(0.3 + aRest.w);                // rotation; drops add a magnetic swirl
+  float c = cos(a), sn = sin(a); p = vec3(c*p.x + sn*p.z, p.y, -sn*p.x + c*p.z);
+  float k = 2.4/(2.4 + p.z);                                               // perspective: near particles larger and brighter
+  vec2 ndc = uPlace.xy + vec2(p.x*k*uPlace.z/uPlace.w, p.y*k*uPlace.z);
+  gl_Position = vec4(ndc, 0.0, 1.0);
+  gl_PointSize = max(1.0, uPt*k*(0.55 + 0.9*aSeed.w*aSeed.w));
+  float fade = 1.0;
+  if (uProtOn > 0.5){                                                       // never over the artwork's typography
+    vec2 uv = ndc*0.5 + 0.5; float sa = uRes.x/uRes.y;
+    if (uArtAspect > sa) uv.x = (uv.x - 0.5)*sa/uArtAspect + 0.5; else uv.y = (uv.y - 0.5)*uArtAspect/sa + 0.5;
+    fade = 1.0 - smoothstep(0.03, 0.25, textureLod(uProt, (uv - 0.5)/uCamV.z + uCamV.xy, 1.0).r);
+  }
+  vA = fade * (0.45 + 0.55*k) * (1.0 - 0.35*smoothstep(0.3, 1.2, e)); vTone = fract(aSeed.w*7.13 + s.x); vTint = step(0.7, s.z); vK = k;
+}`;
+const FS_SOUL = `#version 300 es
+precision highp float;
+in float vA; in float vTone; in float vTint; in float vK;
+uniform vec3 uTint; uniform float uGain; out vec4 o;
+void main(){
+  vec2 q = gl_PointCoord*2.0 - 1.0; float r2 = dot(q, q); if (r2 > 1.0) discard;
+  float z = sqrt(1.0 - r2); vec3 n = vec3(q.x, -q.y, z);                  // a tiny glass bead
+  vec3 L = normalize(vec3(-0.45, 0.6, 0.66));
+  float diff = max(dot(n, L), 0.0), spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 28.0), rim = pow(1.0 - z, 2.2);
+  vec3 base = vTone < 0.45 ? vec3(0.78, 0.82, 0.88) : vTone < 0.75 ? vec3(0.60, 0.79, 0.98) : vTone < 0.92 ? vec3(0.94, 0.97, 1.0) : vec3(0.96, 0.86, 0.64);
+  base = mix(base, uTint, 0.55*vTint);                                     // reflections of the artwork's world on some beads
+  vec3 col = base*(0.5 + 0.5*diff) + vec3(1.0)*spec*1.1 + mix(vec3(0.70, 0.86, 1.0), uTint, 0.45)*rim*0.9;
+  float a = vA * uGain * (0.7 + 0.3*z);
+  o = vec4(col*a, a*0.45);                                                  // half additive light, half glass: luminous, not grey
+}`;
+function soulShape(n){
+  // vertical, elongated, organic crystalline spindle with a slow twist and two waists; fixed seed = same organism every time
+  const rnd = mulberry(0xD35C), rest = new Float32Array(n*4), seed = new Float32Array(n*4);
+  for (let i = 0; i < n; i++){
+    const v = rnd(), y = v - 0.5;
+    const R = 0.105*Math.pow(Math.sin(Math.PI*v), 0.7)*(1 + 0.32*Math.sin(v*9.4 + 0.7) + 0.16*Math.sin(v*17.3 + 2.1));
+    const th = rnd()*Math.PI*2 + v*5.2, sh = rnd() < 0.62 ? 0.82 + 0.18*rnd() : Math.sqrt(rnd());   // mostly a luminous skin, some core
+    const fac = 1 + 0.12*Math.cos(6*th);                                         // faceted cross-section: crystalline, not a tube
+    const r = R*sh*fac, cx = 0.035*Math.sin(v*6.3 + 1.0);
+    rest[i*4] = cx + r*Math.cos(th); rest[i*4 + 1] = y; rest[i*4 + 2] = r*Math.sin(th)*0.85; rest[i*4 + 3] = sh;
+    seed[i*4] = rnd(); seed[i*4 + 1] = rnd(); seed[i*4 + 2] = rnd(); seed[i*4 + 3] = rnd();
+  }
+  return { rest, seed };
+}
+function soulRect(x, y, h){                                                 // generous box incl. radial expansion (screen fractions)
+  const asp = (cv.width || 16)/(cv.height || 9), hw = 0.26*h/asp;
+  return { x0:x - hw, x1:x + hw, y0:y - h*0.62, y1:y + h*0.62 };
+}
+function overlap(a, b){ return Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)); }
+const SOUL_AVOID = [{ x0:0.70, x1:0.99, y0:0.05, y1:0.20 },                // DESYNC CREATIONS branding (top right)
+                    { x0:0.0, x1:0.45, y0:0.80, y1:0.98 }];               // the song-title fade-in (bottom left)
+function soulPlace(){
+  // automatic composition: right side first; moves down/up, shrinks, or uses the left side to stay off titles and branding
+  const tb = SCN.textBox, boxes = SOUL_AVOID.slice(); if (tb) boxes.push({ x0:tb.x0, x1:tb.x1, y0:tb.y0, y1:tb.y1 });
+  const sides = SOUL.place === 'left' ? ['left'] : SOUL.place === 'right' ? ['right'] : ['right', 'left'];
+  let best = null;
+  for (const side of sides) for (const dx of [0, 0.04]) for (const yc of [0.52, 0.6, 0.44, 0.68, 0.36, 0.3, 0.74, 0.26, 0.78]) for (const h0 of [0.42, 0.36, 0.30, 0.26]){
+    const h = h0*SOUL.scale, x = side === 'right' ? 0.885 - dx : 0.115 + dx, r = soulRect(x, yc, h);
+    if (r.y0 < 0.02 || r.y1 > 0.98) continue;
+    const ov = boxes.reduce((s, b) => s + overlap(r, b), 0);
+    let ed = 0, en = 0, rowMax = 0;                                         // how busy the artwork is under it (titles, subjects);
+    if (SCN.edge) for (let y = Math.max(0, r.y0*36 | 0); y < Math.min(36, Math.ceil(r.y1*36)); y++){   // a line of letters = one very busy row
+      let rs = 0, rn = 0; for (let xx = Math.max(0, r.x0*64 | 0); xx < Math.min(64, Math.ceil(r.x1*64)); xx++){ const v = SCN.edge[y*64 + xx]; ed += v*v; en++; rs += v; rn++; }
+      if (rn) rowMax = Math.max(rowMax, rs/rn); }
+    ed = en ? Math.sqrt(ed/en) + 0.5*rowMax : 1;
+    let sk = 0, sn2 = 0, skRow = 0;                                         // letter strokes under it: any lettering, any font
+    if (SCN.stroke) for (let y = Math.max(0, r.y0*144 | 0); y < Math.min(144, Math.ceil(r.y1*144)); y += 2){
+      let rs = 0, rn = 0; for (let xx = Math.max(0, r.x0*256 | 0); xx < Math.min(256, Math.ceil(r.x1*256)); xx += 2){ rs += SCN.stroke[y*256 + xx]; rn++; }
+      sk += rs; sn2 += rn; if (rn) skRow = Math.max(skRow, rs/rn); }
+    sk = sn2 ? sk/sn2 : 0; ed += 12*sk + 6*skRow;
+    const cost = ov*400 + 1.4*ed + (side === 'left' ? 0.25 : 0) + Math.abs(yc - 0.52)*0.8 + (0.42 - h0)*6;   // stay large unless lettering forces it smaller
+    if (!best || cost < best.cost) best = { side, x, y:yc, h, cost, ov, ed };
+  }
+  if (best){ SOUL.x = best.x; SOUL.y = best.y; SOUL.h = best.h; SOUL.side = best.side; SOUL.ov = best.ov; SOUL.busy = best.ed; }
+}
+function soulSongReset(){ soulPlace(); SOUL.lastDrop = -1; }
+function soulUpdate(now, dt){
+  if (!SOUL.on) return;
+  const t0 = performance.now(); dt = Math.min(dt, 0.1);
+  const I = SOUL.inten, groove = F.groove;
+  // LEVEL 1 · every beat of the engine's beat clock (no own detector): strength follows the real kick and bass
+  if (F.beats !== SOUL.lastBeats){
+    if (SOUL.lastBeats >= 0 && groove > 0.25){ const st2 = (0.45 + 0.55*F.bStr)*(0.45 + 0.55*F.bassN)*Math.min(1, groove*1.25)*(F.bpm > 150 ? 0.75 : 1);
+      SOUL.V[0] += 1.9*st2*I; SOUL.kicks++; }
+    SOUL.lastBeats = F.beats;
+  }
+  // LEVEL 2 · powerful accent
+  if (EV.accT !== SOUL.lastAcc){ if (EV.accT > 0 && now - EV.accT < 500){ SOUL.V[1] += 1.6*EV.lvl*I; SOUL.swV += 0.8*EV.lvl; SOUL.accents++; } SOUL.lastAcc = EV.accT; }
+  // LEVEL 3 · drop: dispersal into a wide magnetic field, then physical reconstruction
+  if (D.lastDropIdx !== SOUL.lastDrop){ if (D.lastDropIdx > SOUL.lastDrop && D.dropDt >= 0 && D.dropDt < 1){ SOUL.V[2] += 1.25*I*Math.min(D.inten, 1.2); SOUL.swV += 2.6; SOUL.drops++; } SOUL.lastDrop = D.lastDropIdx; }
+  // three damped magnetic springs (sub-stepped: stable at any frame rate)
+  const W = [2*Math.PI*2.0, 2*Math.PI*0.85, 2*Math.PI*0.32], Z = [0.55, 0.7, 0.9], CAP = [0.5, 0.8, 1.1];
+  const steps = Math.max(1, Math.ceil(dt/0.008)), h = dt/steps;
+  for (let k = 0; k < steps; k++) for (let j = 0; j < 3; j++){
+    SOUL.V[j] += (-W[j]*W[j]*SOUL.E[j] - 2*Z[j]*W[j]*SOUL.V[j])*h; SOUL.E[j] = clamp(SOUL.E[j] + SOUL.V[j]*h, -0.15, CAP[j]);
+  }
+  // breathing: ballads and quiet passages breathe slowly with the music's swells; silence settles to rest
+  const quiet = F.E1 < 1e-9 ? 0 : 1;                                     // true silence: no signal power at all
+  const bT = quiet*(0.025 + 0.06*(1 - groove)*clamp(0.5 + F.lift, 0, 1.2) + 0.02*F.midN);
+  SOUL.breath += (bT - SOUL.breath)*(1 - Math.exp(-dt/1.2));
+  SOUL.comp += ((D.acc || 0)*quiet - SOUL.comp)*(1 - Math.exp(-dt/0.8));       // silence is not a build-up for the Soul
+  SOUL.rot += dt*(0.10 + 0.22*F.energy + 0.1*F.highN);
+  SOUL.sw += SOUL.swV*dt; SOUL.swV *= Math.exp(-dt/1.4);
+  // controlled luminosity: gentle rise with energy, rate-limited (no flashing pixels)
+  const gT = (0.62 + 0.18*F.energy + 0.12*Math.min(1, SOUL.E[0] + SOUL.E[1]))*I;
+  SOUL.gain += clamp(gT - SOUL.gain, -1.5*dt, 0.8*dt);
+  SOUL.costMs += ((performance.now() - t0) - SOUL.costMs)*0.05;
+}
+function soulDraw(gl, W, H, now){
+  if (!SOUL.on || !LAY.soul || LAY.original || SOUL.broken) { SOUL.drawn = 0; return; }
+  try { soulDrawInner(gl, W, H, now); } catch(e){ SOUL.broken = true; SOUL.drawn = 0; log('Magnetic Soul disabled after an error (the rest keeps running): ' + e.message); try { gl.disable(gl.BLEND); } catch(e2){} }
+}
+function soulDrawInner(gl, W, H, now){
+  if (!G.soul){
+    const p = program(gl, VS_SOUL, FS_SOUL), sh = soulShape(SOUL_N[3]);
+    const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+    const b0 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b0); gl.bufferData(gl.ARRAY_BUFFER, sh.rest, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
+    const b1 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b1); gl.bufferData(gl.ARRAY_BUFFER, sh.seed, gl.STATIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
+    gl.bindVertexArray(null); G.soul = { p, vao, b0, b1 }; soulPlace();
+  }
+  const P = G.soul, u = P.p.u, n = SOUL_N[tier] || 1100; SOUL.n = n;
+  gl.useProgram(P.p.p); gl.bindVertexArray(P.vao);
+  gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, G.tProt); gl.uniform1i(u.uProt, 3); gl.activeTexture(gl.TEXTURE0);
+  const cine = CINE.on && !SCN.portal, asp = W/H;
+  gl.uniform1f(u.uProtOn, cine ? 1 : 0); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect);
+  gl.uniform4f(u.uCamV, LAY.camera ? CINE.vcx : 0.5, LAY.camera ? CINE.vcy : 0.5, LAY.camera ? CINE.z : 1.02, 0);
+  gl.uniform4f(u.uE, SOUL.E[0], SOUL.E[1], SOUL.E[2], SOUL.comp);
+  gl.uniform4f(u.uPlace, SOUL.x*2 - 1, 1 - SOUL.y*2, SOUL.h*2, asp);
+  gl.uniform1f(u.uTime, now/1000); gl.uniform1f(u.uRot, SOUL.rot); gl.uniform1f(u.uSwirl, SOUL.sw); gl.uniform1f(u.uBreath, SOUL.breath);
+  gl.uniform1f(u.uPt, 5.2*H/810*(0.8 + 0.2*SOUL.scale));
+  const vp = SCN.vpal || { main:[0.84, 0.89, 0.97] }; gl.uniform3f(u.uTint, vp.main[0], vp.main[1], vp.main[2]);
+  gl.uniform1f(u.uGain, SOUL.gain*(LAY.env ? D.light : 1));
+  gl.drawArrays(gl.POINTS, 0, n); SOUL.drawn = n;
+  gl.disable(gl.BLEND);
 }
 
 /* ================= STORAGE: IndexedDB (records) + OPFS (media files) ================= */
@@ -1551,6 +1805,7 @@ async function startSong(pr, seekTo){
   applyScene(pr.song, pr.img);
   if (pr.imgURL) $('fallback').style.backgroundImage = 'url("' + pr.imgURL + '")'; else $('fallback').style.backgroundImage = 'none';
   // reset per-song musical state, keep adaptive levels
+  evReset(); soulSongReset();
   F.ioi = []; F.bpm = 0; F.conf = 0; F.kicks = 0; F.kGrid = 0; F.kt = []; F.kw = []; F.offN = 0; F.period = 0; F.locked = false; F.beatK = -1e9; F.fitR = 0;
   D.auto = true; D.drops = [];
   const cues = parseDrops(pr.song.cues || ''); if (cues.length){ D.auto = false; cues.forEach(t => addDrop(t, Math.min(ACC, t*0.6), false)); }
@@ -1811,7 +2066,7 @@ function frame(now){
   if (dtms > st.worst && st.frames > 30) st.worst = dtms;
   if (dtms > 50){ st.late++; jankWin++; }
   const dt = Math.min(dtms, 100) / 1000;
-  try { analyse(now, dt); direct(now, dt); if (CINE.on) cineUpdate(now, dt); pushRing(); playerTick(now); }
+  try { analyse(now, dt); direct(now, dt); musicEvents(now, dt); if (CINE.on) cineUpdate(now, dt); soulUpdate(now, dt); pushRing(); playerTick(now); }
   catch(e){ st.glErrors++; log('director error: ' + e.message); }
   if (glOK && !glFatal){
     try {
@@ -1907,11 +2162,11 @@ function hud(){
     'DESYNC LIVE STUDIO ' + VERSION + ' · ' + showMode.toUpperCase() + '   elapsed ' + fmt((now - t0)/1000) + '\n' +
     'song ' + (Q.idx + 1) + '/' + Q.order.length + ' ' + (s ? s.title : '-') + ' · ' + fmt(el.currentTime) + ' / ' + (isFinite(el.duration) ? fmt(el.duration) : '?') +
     ' · played ' + st.songs + ' · skipped ' + st.skips + ' · next ' + (PL.next ? PL.next.song.title : (PL.preparing ? 'preparing' : '-')) + '\n' +
-    'scene ' + SCN.name + (CINE.on ? ' · CINEMATIC · ' + CINE.part + ' · cam z ' + CINE.z.toFixed(3) + (SCN.textBox ? ' · title detected' : '') : ' · classic') + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
+    'scene ' + SCN.name + (CINE.on ? ' · CINEMATIC · ' + CINE.part + ' · cam z ' + CINE.z.toFixed(3) + (SCN.textBox ? ' · title detected' : '') + ' · vortex ' + (SCN.vpal ? SCN.vpal.kind : '-') : ' · classic') + ' · soul ' + (SOUL.on ? SOUL.drawn + ' p ' + SOUL.side + ' ' + SOUL.costMs.toFixed(2) + ' ms cpu' : 'OFF') + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
     'render ' + st.fps + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · tier ' + (qMode === 'auto' ? 'AUTO ' : '') + T.name + ' · canvas ' + cv.width + 'x' + cv.height + '\n' +
     'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · errors ' + st.glErrors + ' · res ' + JSON.stringify(resCounts()) + '\n' +
     'director ' + D.phase + ' · light ' + D.light.toFixed(2) + ' · drops auto ' + D.autoN + ' / manual ' + D.manN + ' · intensity ' + D.inten.toFixed(2) + '\n' +
-    'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + (F.locked ? ' · beat clock LOCKED' : ' · beat clock free') + ' · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · out latency ' + (F.lat || 0).toFixed(0) + ' ms · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
+    'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + (F.locked ? ' · beat clock LOCKED' : ' · beat clock free') + ' · accents ' + EV.n + ' (score ' + (EV.scLast || 0).toFixed(1) + '/' + (EV.thrLast || 0).toFixed(1) + ')' + ' · raw out latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) + '/' + ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms' + ' · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · out latency ' + (F.lat || 0).toFixed(0) + ' ms · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
     'audio ' + A.ac.state + ' · buffering ' + st.stalls + ' · sys-pauses ' + st.sysPause + ' · errors ' + st.errors + ' · gaps ' + st.gaps.map(x => x.toFixed(0)).join(',') + ' ms · wake ' + (wakeHeld() ? 'ON' : 'off') + '\n' +
     '--- log ---\n' + logLines.join('\n');
 }
@@ -2047,7 +2302,9 @@ async function benchmark(){
       ok(!stats.extraDrops, 'no extra automatic drops (' + (stats.extraDrops || 0) + ')'),
       ok(st.gaps.length >= 1 && Math.max(...st.gaps) < 500, 'song transition gap ' + (st.gaps.length ? Math.max(...st.gaps).toFixed(0) + ' ms' : 'none') + ' (< 500)'),
       ok(st.flashMax <= 3 && st.redFlashMax <= 3, 'flash safety ' + st.flashMax + ' / red ' + st.redFlashMax + ' per s (<= 3)')];
-    const txt = 'BENCHMARK RESULT\n' + res.join('\n') + '\n\n' + rep;
+    const info = 'INFO  Magnetic Soul ' + (SOUL.on ? 'ON · ' + SOUL.n + ' particles (tier ' + TIERS[tier].name + ') · CPU ' + SOUL.costMs.toFixed(2) + ' ms/frame · reacted to ' + SOUL.kicks + ' beats, ' + SOUL.accents + ' accents, ' + SOUL.drops + ' drops' : 'OFF') +
+      '\nINFO  musical events this run: level 2 accents ' + EV.n + ' · level 3 drops ' + (D.autoN + D.manN) + ' · raw output latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) : '-') + ' ms (base ' + (A && A.ac ? ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms)';
+    const txt = 'BENCHMARK RESULT\n' + res.join('\n') + '\n' + info + '\n\n' + rep;
     $('report').textContent = txt; lastReport = txt; BENCH = null; BENCH_MEDIA = null; probeOn = false; BENCH_RESULT = res; setMsg('Benchmark finished.'); } };
   BENCH.stats = stats;
   const ok = await begin('bench', { src:'__bench', order:['bench1', 'bench2'], repeat:false, shuffle:false, stopMode:'none', quality:'auto' });
@@ -2077,6 +2334,11 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   if (b.dataset.tab === 'system') sysInfo();
 });
 $('visual').value = VIS.cinema ? 'cinema' : 'classic';
+$('soulOn').checked = SOUL.on; $('soulPlace').value = SOUL.place; $('soulScale').value = SOUL.scale; $('soulInten').value = SOUL.inten;
+$('soulOn').onchange = () => { SOUL.on = $('soulOn').checked; soulSave(); };
+$('soulPlace').onchange = () => { SOUL.place = $('soulPlace').value; soulSave(); soulPlace(); };
+$('soulScale').oninput = () => { SOUL.scale = +$('soulScale').value; soulSave(); soulPlace(); };
+$('soulInten').oninput = () => { SOUL.inten = +$('soulInten').value; soulSave(); };
 $('visual').onchange = () => { VIS.cinema = $('visual').value === 'cinema'; try { localStorage.setItem('desync.visual', VIS.cinema ? 'cinema' : 'classic'); } catch(e){} };
 $('inten').oninput = () => { $('intenV').textContent = (+$('inten').value).toFixed(2); };
 $('stopMode').onchange = () => { $('stopN').hidden = $('stopMode').value !== 'songs'; $('stopT').hidden = $('stopMode').value !== 'time'; };
@@ -2197,7 +2459,7 @@ async function sysInfo(){
   const j = journalRead(); if (j) offerResume(j);
   window.DS = { LIB, Q, PL, D, F, st, RES, resCounts, begin, stopShow, skip, setPause, importFiles, loadLibrary, refreshUI, dbAll, dbPut, dbDel, fsRemove,
     journalRead, benchmark, get running(){ return running; }, get A(){ return A; }, get G(){ return G; }, get glOK(){ return glOK; }, get BENCH_RESULT(){ return BENCH_RESULT; },
-    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog };
+    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, SOUL, EV, soulPlace, soulRect, SOUL_AVOID, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog };
 })();
 </script>
 </body>
