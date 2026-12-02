@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#000000">
 <title>DESYNC LIVE STUDIO</title>
 <!--
-  DESYNC LIVE STUDIO · M1 · M1.1 1.1.3
+  DESYNC LIVE STUDIO · M1 · M1.1 1.1.4
   One engine for every song and artwork. Auto DJ, Manual DJ, Library, Broadcast view.
   - Audio: the A2.1 graph (element -> song gain -> bus -> analyser -> destination, L/R splitter) and its
     recovery logic are preserved; only the 'ended' callback now advances the queue.
@@ -98,7 +98,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="tools" hidden>
   <button id="tSkip">Skip ▶▶</button><button id="tPause">Pause</button><button id="tDrop">Cinematic event</button><button id="tOrig">CINEMATIC</button>
   <button data-l="fog">Fog</button><button data-l="debris">Particles</button><button data-l="vortex">Vortex</button>
-  <button data-l="soul">Soul</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
+  <button data-l="soul">Sigil</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
 </div>
 <div id="panel" hidden><div class="box">
   <button id="pSkip">Skip song</button><button id="pPause">Pause</button><button id="pHud">Diagnostics</button>
@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.3</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.4</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -121,9 +121,9 @@ label.ck{display:flex;gap:6px;align-items:center}
       <div class="row"><b>Scheduled end</b><select id="stopMode"><option value="none">None (play forever)</option><option value="songs">After N songs</option><option value="time">At a clock time</option></select>
         <input id="stopN" type="number" min="1" value="12" style="width:80px" hidden><input id="stopT" type="time" value="23:00" hidden></div>
       <div class="row"><b>Visuals</b><select id="visual"><option value="cinema">Cinematic (M1.1)</option><option value="classic">Classic (M1, fallback)</option></select></div>
-      <div class="row"><b>Magnetic Soul</b><label class="ck"><input type="checkbox" id="soulOn"> On</label>
-        <select id="soulPlace"><option value="auto">Auto position</option><option value="right">Right</option><option value="left">Left</option></select>
-        <b>Size</b><input type="range" id="soulScale" min="0.6" max="1.3" step="0.05" value="1"><b>Intensity</b><input type="range" id="soulInten" min="0.4" max="1.5" step="0.05" value="1"></div>
+      <div class="row"><b>Pulse Sigil</b><label class="ck"><input type="checkbox" id="soulOn"> On</label>
+        <b>X</b><input type="range" id="soulX" min="0.55" max="0.92" step="0.01" value="0.85"><b>Y</b><input type="range" id="soulY" min="0.2" max="0.8" step="0.01" value="0.62">
+        <b>Size</b><input type="range" id="soulW" min="0.08" max="0.24" step="0.01" value="0.15"><b>Intensity</b><input type="range" id="soulInten" min="0.4" max="1.5" step="0.05" value="1"></div>
       <div class="row"><b>Quality</b><select id="qual"><option value="auto">Auto</option><option value="0">Low</option><option value="1">Medium</option><option value="2">High</option><option value="3">Ultra</option></select>
         <b>Intensity</b><input type="range" id="inten" min="0.5" max="1.5" step="0.05" value="1"><span id="intenV">1.00</span></div>
       <div class="row">
@@ -176,7 +176,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.1 1.1.3';
+const VERSION = 'M1.1 1.1.4';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -728,6 +728,7 @@ void main(){
     sz *= 0.6 * smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.7, 1.0, u));
   }
   sz *= uSzK;
+  if (uProtOn > 0.5 && fract(aSeed.w*13.7) < 0.5) sz *= 0.35;           // half of the fragments are fine stone grit
   float c = uConv*(0.6 + 0.4*s.x);                          // accumulation: pulled toward the portal
   p = mix(p, uPortal + (p - uPortal)*0.4, c*0.85);
   p += normalize(p - uPortal + 1e-3) * uKick * (0.05 + 0.08*s.y);    // bass kick: rocks are pushed by the pressure wave
@@ -841,6 +842,8 @@ void main(){
     p = mix(p, uPortal + bd*uBurst*(2.0 + 3.0*s.x), w);
     vis = max(vis*(1.0 - w), w*(1.0 - uBurst/3.0));
   }
+  if (uPartGain > 1.5){ vec3 q = p*0.18 + vec3(0.0, 0.0, uTime*0.12);   // curl-like swirl, divergence-free sine potentials
+    p += vec3(cos(q.y*2.1 + uTime*0.3), -sin(q.x*1.7 - uTime*0.25), cos(q.x*1.3 + q.y*1.9))*(0.35 + 0.9*uEnergy)*s.y; }
   p += normalize(p - uPortal + 1e-3) * uKick * 0.2 * s.x;
   float c = uConv*(0.5 + 0.5*s.x);
   p = mix(p, uPortal + (p - uPortal)*0.15, c*0.8);
@@ -856,6 +859,7 @@ void main(){
   vec3 dp = p - uPortal;
   float glow = exp(-dot(dp, dp)/(uPortalR*uPortalR*5.0));
   vA = min(0.45*uPartGain, (0.08 + 0.22*uHigh*aSeed.x + 0.3*uTrans*step(0.75, aSeed.y) + 0.5*pr + 0.3*c + 0.1*uEnergy + 0.25*glow*uVortex)*uPartGain) * fog * vis;
+  if (uPartGain > 1.5 && aSeed.y > 0.82) vA *= 0.7 + 0.9*max(0.0, sin(uTime*(5.0 + 9.0*aSeed.x) + aSeed.z*60.0))*(0.5 + uHigh);   // sparkle
   vWarm = aSeed.z;
 }`;
 const FS_DU = `#version 300 es
@@ -1024,7 +1028,7 @@ function render(now){
   gl.uniform1i(u.uArt, 0); gl.uniform1i(u.uNoise, 1);
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, G.tProt); gl.uniform1i(u.uProt, 3); gl.activeTexture(gl.TEXTURE0);
   gl.uniform1f(u.uProtOn, cine ? 1 : 0); const vp0 = (cine && SCN.vpal) ? SCN.vpal.main : [0, 0, 0]; gl.uniform3f(u.uRim, vp0[0], vp0[1], vp0[2]); gl.uniform1f(u.uSzK, cine ? CINE.shardK : 1); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect); gl.uniform4f(u.uCamV, camOn ? CINE.vcx : 0.5, camOn ? CINE.vcy : 0.5, camOn ? CINE.z : 1.02, 0);
-  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cine ? Math.round(nS*0.5) : nS);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nS);
   }
   if (LAY.debris){
   // 3) dust (additive, depth-read only)
@@ -1033,13 +1037,13 @@ function render(now){
   gl.uniform1f(v.uTime, t); gl.uniform1f(v.uDropDt, rD.dropDt); gl.uniform1f(v.uGrav, rD.gy); gl.uniform1f(v.uConv, rD.conv);
   gl.uniform1f(v.uExpl, D.expl); gl.uniform1f(v.uTan, tn); gl.uniform1f(v.uAspect, asp);
   gl.uniform1f(v.uTravel, rD.tr); gl.uniform1f(v.uOrbit, rD.orb); gl.uniform1f(v.uInflow, rD.inf); gl.uniform1f(v.uBurst, burst); gl.uniform1f(v.uKick, kick);
-  gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : (cine && LAY.vortex) ? 0.55 : 0); gl.uniform3f(v.uWind, ...((CINE.on && !SCN.portal) ? CINE.wind : [0.55, -0.12, -1.0])); gl.uniform1f(v.uPartGain, (CINE.on && !SCN.portal) ? 1.35 + 0.6*F.energy : 1.0); gl.uniform1f(v.uPtSize, (CINE.on && !SCN.portal) ? 1.0 + 1.3*(1 - F.groove) : 1.0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
+  gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : (cine && LAY.vortex) ? 0.55 : 0); gl.uniform3f(v.uWind, ...((CINE.on && !SCN.portal) ? CINE.wind : [0.55, -0.12, -1.0])); gl.uniform1f(v.uPartGain, (CINE.on && !SCN.portal) ? 1.75 + 0.6*F.energy : 1.0); gl.uniform1f(v.uPtSize, (CINE.on && !SCN.portal) ? 1.0 + 1.3*(1 - F.groove) : 1.0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
   gl.uniform1f(v.uPointScale, 11 * H / 810); gl.uniform1f(v.uHigh, rD.high); gl.uniform1f(v.uTrans, rD.trans); gl.uniform1f(v.uEnergy, rD.energy);
   gl.uniform1f(v.uLight, env ? D.light : 1); gl.uniform3f(v.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(v.uShake, shk[0], shk[1]);
   gl.drawArrays(gl.POINTS, 0, nD);
   }
   gl.depthMask(true); gl.disable(gl.BLEND);
-  soulDraw(gl, W, H, now);                                   // 1.1.3: Magnetic Soul (optional module, own program)
+  soulDraw(gl, W, H, now);                                   // 1.1.4: Pulse Sigil (optional module, own program)
   gl.bindVertexArray(null);
 }
 
@@ -1186,25 +1190,28 @@ void main(){
   vec2 vc = vec2(uVC.x, 1.0 - uVC.y);
   vec2 dv = (a - vc) * vec2(uArtAspect, 1.0); float rr = length(dv) / uVC.z;
   float ang = atan(dv.y, dv.x);
+  float rk = rr / (1.0 + 0.2*uKickP);                                  // 1.1.4: every beat pushes the whole vortex structure outward
   if (uVort > 0.001 && rr < 2.5){
-    float bands = smoothstep(0.35, 1.0, sin(ang*3.0 + log(rr + 0.03)*6.0 - uVSw));
+    float bands = smoothstep(0.05, 0.9, sin(ang*3.0 + log(rk + 0.03)*6.0 - uVSw));   // 1.1.4: thicker arms
     vec3 vcol = uVCol;
     if (rr < 1.35){                                                                     // the expensive part only inside the vortex
-      float m = (1.0 - smoothstep(0.5, 1.35, rr)) * smoothstep(0.0, 0.22, rr);
+      float m = (1.0 - smoothstep(0.5, 1.35, rk)) * smoothstep(0.0, 0.22, rk);
       float tw = uVTw * (1.0 - min(rr/1.4, 1.0)) * 1.6 + uVSw*0.25;
       float cs = cos(tw), sn = sin(tw);
       vec2 dvr = vec2(cs*dv.x - sn*dv.y, sn*dv.x + cs*dv.y);
       vec3 sw = textureLod(uArt, vc + dvr/vec2(uArtAspect, 1.0), 4.5).rgb;
-      float tun = textureLod(uNoise, vec2(ang*0.159155, 0.25/(rr + 0.12) + uVIn*0.35), 2.0).r;
+      float tun = textureLod(uNoise, vec2(ang*0.159155, 0.25/(rk + 0.12) + uVIn*0.35), 2.0).r;
       float smoke = smoothstep(0.42, 0.8, tun);
       vec3 arm = mix(uVCol, uVCol2, smoothstep(0.2, 1.1, rr));                      // the vortex's own palette, inner -> outer
       vcol = mix(sw*1.5 + 0.03, arm, 0.6);
       float e = uVort + 0.9*uKickP;
-      col += vcol * (bands*0.55 + smoke*0.85) * m * e * 0.42 * free;                  // spiral arms + smoke tunnel
+      col *= 1.0 - 0.24*(1.0 - bands)*m*min(e, 1.2)*free;                            // 1.1.4: shade between the arms: reads on bright artworks
+      col += vcol * (bands*0.6 + smoke*0.85) * m * e * 0.55 * free;                  // spiral arms + smoke tunnel
       col += sw * m * smoothstep(0.0, 1.0, uVort) * 0.18 * free;                       // the artwork's own light, swirling
       col += mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash) * exp(-rr*rr*7.0) * (0.12*uVort + 0.45*uKickP + 0.8*uFlash) * free; // core (desaturated when it flashes: no saturated-red flash)
     } else vcol = mix(wide*1.5 + 0.03, uVCol2, 0.6);
-    float wf = (rr - uWave.x)/0.16;                                                     // kick pressure wave: a spiral-shaped
+    float wf = (rr - uWave.x)/0.26;                                                   // 1.1.4: thicker pressure front
+    float wb = (rr - uWave.x + 0.32)/0.2; col *= 1.0 - 0.16*exp(-wb*wb)*uWave.y*free;  // a darker trough behind it: pressure, not just light                                                     // kick pressure wave: a spiral-shaped
     col += vcol * exp(-wf*wf) * uWave.y * (0.35 + 0.65*bands) * (1.0 - smoothstep(1.2, 2.5, rr)) * 0.55 * free;   // front, never a plain ring
   }
   if (uShk.y > 0.001){                                                                  // DROP: one torn shock front crosses the frame
@@ -1289,8 +1296,8 @@ function cineInit(song, img, textInfo){
   CINE.drift = [rnd()*6.283, rnd()*6.283, rnd()*6.283, rnd()*6.283];
   // particle character from the whole palette (not only the highlights): hot dark worlds -> embers, cool -> snow/frost, others -> motes of light
   const av = SCN.avg || [0.5, 0.5, 0.5], warm = av[0] - av[2], lum = SCN.lum || 0.4, sat = Math.max(...av) - Math.min(...av);
-  CINE.part = (warm > 0.10 && lum < 0.36 && sat > 0.12) ? 'embers' : (warm < -0.03) ? 'snow' : 'motes';
-  CINE.wind = CINE.part === 'embers' ? [0.15, 0.55, -0.35] : CINE.part === 'snow' ? [0.18, -0.5, -0.3] : [0.6, -0.05, -0.6];
+  CINE.part = (warm > 0.10 && lum < 0.36 && sat > 0.12) ? 'embers' : (warm < -0.03 && lum < 0.3 && sat < 0.12) ? 'rain' : (warm < -0.03) ? 'snow' : 'motes';
+  CINE.wind = CINE.part === 'embers' ? [0.15, 0.55, -0.35] : CINE.part === 'snow' ? [0.18, -0.5, -0.3] : CINE.part === 'rain' ? [0.12, -1.6, -0.25] : [0.6, -0.05, -0.6];
   // vortex: centred where the artwork's light gathers; moved off any detected title
   const f = (img && SCN.focus) ? SCN.focus.slice() : [0.5, 0.45], R = 0.26, b = CINE.box;
   if (b && f[0] > b.x0 - 0.1 && f[0] < b.x1 + 0.1 && f[1] > b.y0 - 0.12 && f[1] < b.y1 + 0.12) f[1] = (b.y0 + b.y1)/2 > 0.5 ? clamp(b.y0 - 0.2, 0.3, 0.68) : clamp(b.y1 + 0.2, 0.3, 0.68);
@@ -1388,7 +1395,7 @@ function cineUpdate(now, dt){
   // ---- vortex: the director's Gravity Collapse dynamics (implosion on builds, flash + collapse on drops, recovery)
   CINE.swell += ((0.5 + F.lift*0.5) - CINE.swell)*(1 - Math.exp(-dt/1.5));
   const style = kick > 0.5 ? 1 : 0.55 + 0.45*CINE.swell;            // ballads/orchestral: the vortex follows swells, not kicks
-  CINE.vort = style * (D.vortex + 0.25*kick*en);
+  CINE.vort = style * (D.vortex + 0.25*kick*en + 0.18*kick*F.bassN);   // 1.1.4: bass makes the vortex heavier
   CINE.shardK += (0.8*clamp((kick - 0.25)/0.6, 0, 1) - CINE.shardK)*(1 - Math.exp(-dt/2.5));   // debris only with a beat (none in ballads/breaks), shrinks smoothly
   CINE.vTw = D.twist;
   CINE.vSw += dt*(0.6*D.sp.sw + 0.3) + 3.2*beat*dt + 6*CINE.accA*dt;  // every beat throws the spiral forward, accents further
@@ -1439,166 +1446,178 @@ function cineBg(W, H, now){
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
-/* ================= 1.1.3 · DESYNC MAGNETIC SOUL =================
-   A living crystalline organism made only of particles (the particles ARE the object). Every particle keeps a permanent
-   rest position and identity; music pushes them radially outward and three magnetic springs (fast / medium / slow) pull
-   the same particles back. Positions are computed on the GPU from (rest position, seed, 6 shared spring values): one
-   draw call, no per-frame allocation, no per-particle CPU work, no second audio path. It consumes ONLY the engine's own
-   features: beat clock (F.beats/F.beatT), kick strength, bass/mid/high, section intensity, build-up, LEVEL 2 accents and
-   LEVEL 3 drops. If disabled, nothing is drawn and nothing else changes. */
-const SOUL = { on:true, place:'auto', scale:1, inten:1, x:0.885, y:0.52, h:0.42, side:'right',
-  E:[0, 0, 0], V:[0, 0, 0], rot:0, sw:0, swV:0, breath:0, comp:0, gain:0.85, lastBeats:-1, lastAcc:-1e9, lastDrop:-1,
-  kicks:0, accents:0, drops:0, n:0, costMs:0, drawn:0 };
-try { const s = JSON.parse(localStorage.getItem('desync.soul') || '{}'); ['on', 'place', 'scale', 'inten'].forEach(k => { if (s[k] !== undefined) SOUL[k] = s[k]; }); } catch(e){}
-function soulSave(){ try { localStorage.setItem('desync.soul', JSON.stringify({ on:SOUL.on, place:SOUL.place, scale:SOUL.scale, inten:SOUL.inten })); } catch(e){} }
-const SOUL_N = [700, 1100, 1600, 2200];                      // per quality tier (LOW .. ULTRA); the silhouette survives at every tier
-const VS_SOUL = `#version 300 es
-precision highp float;
-layout(location=0) in vec4 aRest; layout(location=1) in vec4 aSeed;
-uniform vec4 uE; uniform vec4 uPlace; uniform float uTime, uRot, uSwirl, uPt, uBreath;
-uniform sampler2D uProt; uniform vec4 uCamV; uniform vec2 uRes; uniform float uArtAspect, uProtOn;
-out float vA; out float vTone; out float vTint; out float vK;
-void main(){
-  vec3 p = aRest.xyz, s = aSeed.xyz;
-  vec3 dir = normalize(vec3(p.x, p.y*0.45, p.z) + (s - 0.5)*0.35 + vec3(0.0, 0.0, 1e-4));
-  float w = 0.3 + 0.7*aRest.w;                                           // outer particles travel further
-  float e = uE.x*(1.25 - 0.5*s.y) + uE.y*(0.6 + 0.7*s.x) + uE.z*(0.35 + 1.3*s.z);   // three magnetic springs, own mix per particle
-  p += dir * e * w;
-  p *= 1.0 - uE.w*0.28*(0.5 + 0.5*s.x);                                  // magnetic compression during build-ups
-  p.xz *= 1.0 + uBreath*(0.7 + 0.3*sin(uTime*1.1 + s.x*6.283));         // breathing
-  p += 0.010*vec3(sin(uTime*0.71 + s.x*40.0), sin(uTime*0.53 + s.y*37.0)*0.6, sin(uTime*0.61 + s.z*29.0));   // inner life
-  float a = uRot + uSwirl*(0.4 + 0.9*s.y)*(0.3 + aRest.w);                // rotation; drops add a magnetic swirl
-  float c = cos(a), sn = sin(a); p = vec3(c*p.x + sn*p.z, p.y, -sn*p.x + c*p.z);
-  float k = 2.4/(2.4 + p.z);                                               // perspective: near particles larger and brighter
-  vec2 ndc = uPlace.xy + vec2(p.x*k*uPlace.z/uPlace.w, p.y*k*uPlace.z);
-  gl_Position = vec4(ndc, 0.0, 1.0);
-  gl_PointSize = max(1.0, uPt*k*(0.55 + 0.9*aSeed.w*aSeed.w));
-  float fade = 1.0;
-  if (uProtOn > 0.5){                                                       // never over the artwork's typography
-    vec2 uv = ndc*0.5 + 0.5; float sa = uRes.x/uRes.y;
-    if (uArtAspect > sa) uv.x = (uv.x - 0.5)*sa/uArtAspect + 0.5; else uv.y = (uv.y - 0.5)*uArtAspect/sa + 0.5;
-    fade = 1.0 - smoothstep(0.03, 0.25, textureLod(uProt, (uv - 0.5)/uCamV.z + uCamV.xy, 1.0).r);
+/* ================= 1.1.4 · DESYNC PULSE SIGIL (replaces the 1.1.3 Magnetic Soul spindle) =================
+   The DESYNC monogram made only of microscopic particles: two interlocking blades (gold / silver) and the integrated
+   waveform, traced from the authentic logo as vector outlines (no bitmap logo is stored). Every particle has a permanent
+   identity and a resting place inside that silhouette; the silhouette is where it rests, not its boundary.
+   ORDER -> MUSICAL ENERGY -> DISPERSION -> MAGNETIC RECONSTRUCTION. Three magnetic springs (beat / accent / drop) are
+   kept on the CPU (6 numbers) with a 0.8 s history, so each particle can answer with its own delay: particles leave and
+   come home individually instead of the logo scaling as one object. One draw call, no per-frame allocation, no second
+   audio path: it reads only the engine's beat clock, kick strength, bass, mids/highs, groove, section, build, accents, drops. */
+const SIGIL_SHAPES = {   // reference-crop coordinates (620 x 390); 1 = gold blade, 2 = silver blade
+  A:[1, [[80,24],[150,22],[230,26],[290,42],[340,70],[375,100],[395,123],[401,130],[380,150],[355,170],[327,188],[300,163],[272,125],[242,93],[205,68],[160,45]]],
+  B:[1, [[326,222],[355,198],[385,172],[414,150],[408,185],[399,223]]],
+  D:[1, [[399,226],[388,240],[372,262],[352,292],[326,322],[296,348],[262,368],[222,380],[172,381],[205,362],[240,332],[268,298],[296,266],[326,243],[360,230]]],
+  E:[1, [[25,380],[65,343],[105,308],[158,308],[137,331],[176,352],[214,368],[204,381]]],
+  C:[2, [[401,131],[420,108],[450,90],[490,76],[540,67],[586,64],[562,100],[536,135],[511,168],[490,150],[460,139],[430,141],[412,150]]],
+  F:[2, [[400,227],[422,253],[447,278],[480,296],[525,307],[560,342],[592,381],[430,382],[404,364],[378,337],[356,306],[372,273],[388,247]]] };
+const SIGIL_WAVE = { y:225, x0:104, x1:302, spikes:[[110,8,6],[122,10,10],[140,14,15],[158,105,100],[170,30,30],[180,65,60],[193,40,45],[205,150,115],[218,50,45],[233,80,85],[245,35,35],[255,55,55],[270,30,30],[285,20,20],[296,8,8]] };
+const SOUL = { on:true, x:0.85, y:0.62, w:0.15, inten:1, E:[0, 0, 0], V:[0, 0, 0], sw:0, swV:0, breath:0, comp:0, gain:0.85,
+  lastBeats:-1, lastAcc:-1e9, lastDrop:-1, kicks:0, accents:0, drops:0, n:0, costMs:0, drawn:0, hist:new Float32Array(24*3), hp:0, hT:0 };
+try { const s = JSON.parse(localStorage.getItem('desync.sigil') || '{}'); ['on', 'x', 'y', 'w', 'inten'].forEach(k => { if (s[k] !== undefined) SOUL[k] = s[k]; }); } catch(e){}
+function soulSave(){ try { localStorage.setItem('desync.sigil', JSON.stringify({ on:SOUL.on, x:SOUL.x, y:SOUL.y, w:SOUL.w, inten:SOUL.inten })); } catch(e){} }
+const SOUL_N = [900, 1300, 1800, 2400];                          // per quality tier; a shuffled order keeps every tier a fair sample
+function sigilPoints(n){
+  // rasterise the vector outlines (Catmull-Rom smoothed), then sample: 70 % interior, 30 % edge (crisp silhouette); waveform kept dense
+  const W = 620, H = 390, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d', { willReadFrequently:true });
+  const smooth = P => { const out = [], m = P.length; for (let i = 0; i < m; i++){ const p0 = P[(i - 1 + m) % m], p1 = P[i], p2 = P[(i + 1) % m], p3 = P[(i + 2) % m];
+      for (let k = 0; k < 6; k++){ const tt = k/6, t2 = tt*tt, t3 = t2*tt; out.push([0, 1].map(d => 0.5*((2*p1[d]) + (-p0[d] + p2[d])*tt + (2*p0[d] - 5*p1[d] + 4*p2[d] - p3[d])*t2 + (-p0[d] + 3*p1[d] - 3*p2[d] + p3[d])*t3))); } } return out; };
+  const cls = new Uint8Array(W*H), Wv = SIGIL_WAVE;
+  for (const k of [1, 2, 3]){                                        // one pass per class: anti-aliased edges never change class
+    g.fillStyle = '#000'; g.fillRect(0, 0, W, H); g.fillStyle = '#fff';
+    if (k < 3){ for (const key in SIGIL_SHAPES){ const [c0, P] = SIGIL_SHAPES[key]; if (c0 !== k) continue; const Q = smooth(P);
+        g.beginPath(); Q.forEach((q, i) => i ? g.lineTo(q[0], q[1]) : g.moveTo(q[0], q[1])); g.closePath(); g.fill(); } }
+    else { for (const [x, up, dn] of Wv.spikes){ const w = up > 60 ? 5.0 : 4.2; g.beginPath(); g.moveTo(x - w, Wv.y); g.lineTo(x, Wv.y - up); g.lineTo(x + w, Wv.y); g.lineTo(x, Wv.y + dn); g.closePath(); g.fill(); }
+      g.fillRect(Wv.x0, Wv.y - 2, Wv.x1 - Wv.x0, 4); }
+    const d = g.getImageData(0, 0, W, H).data; for (let i = 0; i < W*H; i++) if (d[i*4] > 127 && (k === 3 || !cls[i])) cls[i] = k;   // the waveform sits on top
   }
-  vA = fade * (0.45 + 0.55*k) * (1.0 - 0.35*smoothstep(0.3, 1.2, e)); vTone = fract(aSeed.w*7.13 + s.x); vTint = step(0.7, s.z); vK = k;
-}`;
-const FS_SOUL = `#version 300 es
-precision highp float;
-in float vA; in float vTone; in float vTint; in float vK;
-uniform vec3 uTint; uniform float uGain; out vec4 o;
-void main(){
-  vec2 q = gl_PointCoord*2.0 - 1.0; float r2 = dot(q, q); if (r2 > 1.0) discard;
-  float z = sqrt(1.0 - r2); vec3 n = vec3(q.x, -q.y, z);                  // a tiny glass bead
-  vec3 L = normalize(vec3(-0.45, 0.6, 0.66));
-  float diff = max(dot(n, L), 0.0), spec = pow(max(dot(reflect(-L, n), vec3(0.0, 0.0, 1.0)), 0.0), 28.0), rim = pow(1.0 - z, 2.2);
-  vec3 base = vTone < 0.45 ? vec3(0.78, 0.82, 0.88) : vTone < 0.75 ? vec3(0.60, 0.79, 0.98) : vTone < 0.92 ? vec3(0.94, 0.97, 1.0) : vec3(0.96, 0.86, 0.64);
-  base = mix(base, uTint, 0.55*vTint);                                     // reflections of the artwork's world on some beads
-  vec3 col = base*(0.5 + 0.5*diff) + vec3(1.0)*spec*1.1 + mix(vec3(0.70, 0.86, 1.0), uTint, 0.45)*rim*0.9;
-  float a = vA * uGain * (0.7 + 0.3*z);
-  o = vec4(col*a, a*0.45);                                                  // half additive light, half glass: luminous, not grey
-}`;
-function soulShape(n){
-  // vertical, elongated, organic crystalline spindle with a slow twist and two waists; fixed seed = same organism every time
-  const rnd = mulberry(0xD35C), rest = new Float32Array(n*4), seed = new Float32Array(n*4);
-  for (let i = 0; i < n; i++){
-    const v = rnd(), y = v - 0.5;
-    const R = 0.105*Math.pow(Math.sin(Math.PI*v), 0.7)*(1 + 0.32*Math.sin(v*9.4 + 0.7) + 0.16*Math.sin(v*17.3 + 2.1));
-    const th = rnd()*Math.PI*2 + v*5.2, sh = rnd() < 0.62 ? 0.82 + 0.18*rnd() : Math.sqrt(rnd());   // mostly a luminous skin, some core
-    const fac = 1 + 0.12*Math.cos(6*th);                                         // faceted cross-section: crystalline, not a tube
-    const r = R*sh*fac, cx = 0.035*Math.sin(v*6.3 + 1.0);
-    rest[i*4] = cx + r*Math.cos(th); rest[i*4 + 1] = y; rest[i*4 + 2] = r*Math.sin(th)*0.85; rest[i*4 + 3] = sh;
-    seed[i*4] = rnd(); seed[i*4 + 1] = rnd(); seed[i*4 + 2] = rnd(); seed[i*4 + 3] = rnd();
+  const inner = [[], [], [], []], edge = [[], [], [], []];
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++){ const i = y*W + x, k = cls[i]; if (!k) continue;
+    (cls[i - 1] !== k || cls[i + 1] !== k || cls[i - W] !== k || cls[i + W] !== k ? edge : inner)[k].push(i); }
+  const rnd = mulberry(0xD35C), pick = a => a[(rnd()*a.length) | 0];
+  const rest = new Float32Array(n*4), seed = new Float32Array(n*4);
+  for (let p = 0; p < n; p++){
+    const u = rnd(), k = u < 0.17 ? 3 : u < 0.62 ? 1 : 2;          // waveform 17 %, gold blades 45 %, silver blades 38 %
+    const src = (rnd() < 0.3 && edge[k].length) ? edge[k] : (inner[k].length ? inner[k] : edge[k]);
+    const i = pick(src), x = (i % W) + rnd() - 0.5, y = ((i/W) | 0) + rnd() - 0.5;
+    rest[p*4] = (x - 310)/620; rest[p*4 + 1] = -(y - 202)/620; rest[p*4 + 2] = (rnd() - 0.5)*0.025; rest[p*4 + 3] = k;
+    seed[p*4] = rnd(); seed[p*4 + 1] = rnd(); seed[p*4 + 2] = rnd(); seed[p*4 + 3] = rnd();
   }
   return { rest, seed };
 }
-function soulRect(x, y, h){                                                 // generous box incl. radial expansion (screen fractions)
-  const asp = (cv.width || 16)/(cv.height || 9), hw = 0.26*h/asp;
-  return { x0:x - hw, x1:x + hw, y0:y - h*0.62, y1:y + h*0.62 };
+const VS_SOUL = `#version 300 es
+precision highp float;
+layout(location=0) in vec4 aRest; layout(location=1) in vec4 aSeed;
+uniform vec3 uEH[24];                     // spring history (beat, accent, drop), newest first, ~33 ms apart
+uniform vec4 uPlace;                      // anchor x, y (NDC), logo width (NDC), aspect
+uniform float uTime, uSwirl, uPt, uBreath, uComp, uRoomR;
+uniform vec3 uColA, uColB, uColW;
+out vec3 vCol; out float vA;
+// cheap divergence-free flow (curl of two sine potentials): particles stream and swirl instead of drifting randomly
+vec3 curlFlow(vec3 q, float t){
+  float a = 3.1, b = 2.3, c = 2.7;
+  vec3 v1 = vec3( cos(q.y*a + t)*a*0.6 + sin(q.z*c - t*0.7)*c*0.3,
+                 -sin(q.x*b - t*0.8)*b*0.5 + cos(q.z*a + t*0.6)*a*0.3,
+                  cos(q.x*c + t*0.9)*c*0.3 - sin(q.y*b - t*0.5)*b*0.4);
+  return v1*0.18;
 }
-function overlap(a, b){ return Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)); }
-const SOUL_AVOID = [{ x0:0.70, x1:0.99, y0:0.05, y1:0.20 },                // DESYNC CREATIONS branding (top right)
-                    { x0:0.0, x1:0.45, y0:0.80, y1:0.98 }];               // the song-title fade-in (bottom left)
-function soulPlace(){
-  // automatic composition: right side first; moves down/up, shrinks, or uses the left side to stay off titles and branding
-  const tb = SCN.textBox, boxes = SOUL_AVOID.slice(); if (tb) boxes.push({ x0:tb.x0, x1:tb.x1, y0:tb.y0, y1:tb.y1 });
-  const sides = SOUL.place === 'left' ? ['left'] : SOUL.place === 'right' ? ['right'] : ['right', 'left'];
-  let best = null;
-  for (const side of sides) for (const dx of [0, 0.04]) for (const yc of [0.52, 0.6, 0.44, 0.68, 0.36, 0.3, 0.74, 0.26, 0.78]) for (const h0 of [0.42, 0.36, 0.30, 0.26]){
-    const h = h0*SOUL.scale, x = side === 'right' ? 0.885 - dx : 0.115 + dx, r = soulRect(x, yc, h);
-    if (r.y0 < 0.02 || r.y1 > 0.98) continue;
-    const ov = boxes.reduce((s, b) => s + overlap(r, b), 0);
-    let ed = 0, en = 0, rowMax = 0;                                         // how busy the artwork is under it (titles, subjects);
-    if (SCN.edge) for (let y = Math.max(0, r.y0*36 | 0); y < Math.min(36, Math.ceil(r.y1*36)); y++){   // a line of letters = one very busy row
-      let rs = 0, rn = 0; for (let xx = Math.max(0, r.x0*64 | 0); xx < Math.min(64, Math.ceil(r.x1*64)); xx++){ const v = SCN.edge[y*64 + xx]; ed += v*v; en++; rs += v; rn++; }
-      if (rn) rowMax = Math.max(rowMax, rs/rn); }
-    ed = en ? Math.sqrt(ed/en) + 0.5*rowMax : 1;
-    let sk = 0, sn2 = 0, skRow = 0;                                         // letter strokes under it: any lettering, any font
-    if (SCN.stroke) for (let y = Math.max(0, r.y0*144 | 0); y < Math.min(144, Math.ceil(r.y1*144)); y += 2){
-      let rs = 0, rn = 0; for (let xx = Math.max(0, r.x0*256 | 0); xx < Math.min(256, Math.ceil(r.x1*256)); xx += 2){ rs += SCN.stroke[y*256 + xx]; rn++; }
-      sk += rs; sn2 += rn; if (rn) skRow = Math.max(skRow, rs/rn); }
-    sk = sn2 ? sk/sn2 : 0; ed += 12*sk + 6*skRow;
-    const cost = ov*400 + 1.4*ed + (side === 'left' ? 0.25 : 0) + Math.abs(yc - 0.52)*0.8 + (0.42 - h0)*6;   // stay large unless lettering forces it smaller
-    if (!best || cost < best.cost) best = { side, x, y:yc, h, cost, ov, ed };
-  }
-  if (best){ SOUL.x = best.x; SOUL.y = best.y; SOUL.h = best.h; SOUL.side = best.side; SOUL.ov = best.ov; SOUL.busy = best.ed; }
-}
-function soulSongReset(){ soulPlace(); SOUL.lastDrop = -1; }
+void main(){
+  vec4 s = aSeed; vec3 p = aRest.xyz; float cls = aRest.w;
+  // each particle answers late by its own delay: dispersal and reconstruction travel through the logo like a wave
+  int i1 = int(s.x*4.0), i2 = int(s.y*10.0), i3 = int(s.z*22.0);
+  vec3 e = vec3(uEH[i1].x, uEH[i2].y, uEH[i3].z);
+  // its own escape direction: away from the centre, randomised in 3-D (no uniform scaling of the logo)
+  vec3 dir = normalize(vec3(p.xy*2.2, 0.0) + vec3(s.y - 0.5, s.z - 0.5, (s.w - 0.5)*1.6)*1.3 + vec3(0.0, 0.0, 1e-3));
+  if (dir.x > 0.0) dir.x *= uRoomR;                                 // less travel toward the near frame edge: no clipping
+  float reach = 0.45 + 1.25*s.w*s.w;                                // a few travel far, most stay near
+  p += dir * (e.x*1.0 + e.y*1.15 + e.z*1.0) * reach;
+  // streams: differential swirl around the centre (accents, drops) + a little turbulence while dispersed
+  float ang = uSwirl*(0.35 + length(aRest.xy)*2.0)*(s.x - 0.35);
+  float c = cos(ang), sn = sin(ang); p.xy = mat2(c, sn, -sn, c)*p.xy;
+  float disp = e.x + e.y + e.z;
+  // dispersed particles ride a curl-noise current (streams, eddies); at rest the current is ~0, so the symbol stays exact
+  vec3 fl = curlFlow(p*1.6 + s.xyz*0.3, uTime*0.45);
+  p += fl * smoothstep(0.0, 0.6, disp) * (0.6 + 0.8*s.w) * (0.5 + disp);
+  p.xy *= 1.0 - uComp*0.12*(0.5 + s.x);                             // magnetic compression in build-ups
+  p += 0.004*(1.0 + 3.0*uBreath)*vec3(sin(uTime*0.9 + s.x*40.0), sin(uTime*0.7 + s.y*37.0), 0.0);   // inner life
+  float k = 1.6/(1.6 - clamp(p.z, -1.0, 1.0));                      // toward the viewer: larger
+  gl_Position = vec4(uPlace.x + p.x*k*uPlace.z, uPlace.y + p.y*k*uPlace.z*uPlace.w, 0.0, 1.0);
+  float glint = step(0.96, s.w);                                    // 4 % larger glints, the rest are microscopic sparks
+  float dof = clamp(abs(p.z)*2.2, 0.0, 1.0);                        // depth of field: out of the logo plane = larger, fainter
+  gl_PointSize = uPt*k*(0.65 + 0.7*s.z + glint*1.6)*(1.0 + 1.2*dof)*(1.0 - 0.25*smoothstep(0.2, 1.0, disp));
+  vec3 base = cls > 2.5 ? uColW : cls > 1.5 ? uColB : uColA;
+  base = mix(base, vec3(0.93, 0.95, 1.0), step(0.86, s.y)*0.6);   // a few platinum sparks in every part
+  vCol = base;
+  float tw = 0.78 + 0.22*sin(uTime*(2.0 + 5.0*s.x) + s.y*40.0);   // delicate sparkle (independent, tiny: no flashing)
+  vA = tw * (0.7 + 0.3*k) * (1.0 - 0.3*smoothstep(0.4, 1.5, disp)) * (1.0 + glint*0.4) / (1.0 + 2.2*dof*dof);
+  vCol = mix(vCol, vec3(0.75, 0.88, 1.0), 0.35*smoothstep(0.3, 1.2, disp*reach));   // far travellers cool toward ice
+}`;
+const FS_SOUL = `#version 300 es
+precision mediump float;
+in vec3 vCol; in float vA; uniform float uGain; out vec4 o;
+void main(){
+  vec2 q = gl_PointCoord*2.0 - 1.0; float r2 = dot(q, q); if (r2 > 1.0) discard;
+  float core = exp(-r2*7.0), halo = exp(-r2*1.6);
+  // a bright core with a faint dark halo: sparks stay readable on bright skies and floodlights (no solid logo behind them)
+  o = vec4(vCol * (core + 0.25*halo) * vA * uGain, halo*vA*0.42);
+}`;
+function soulSongReset(){ SOUL.lastDrop = -1; }
+function soulSessionReset(){ SOUL.kicks = 0; SOUL.accents = 0; SOUL.drops = 0; SOUL.lastBeats = -1; SOUL.lastAcc = -1e9; SOUL.lastDrop = -1;
+  SOUL.E.fill(0); SOUL.V.fill(0); SOUL.hist.fill(0); SOUL.sw = 0; SOUL.swV = 0; EV.n = 0; }
 function soulUpdate(now, dt){
   if (!SOUL.on) return;
   const t0 = performance.now(); dt = Math.min(dt, 0.1);
   const I = SOUL.inten, groove = F.groove;
-  // LEVEL 1 · every beat of the engine's beat clock (no own detector): strength follows the real kick and bass
+  // LEVEL 1 · every beat of the engine's beat clock: the logo loosens, particles break away (strength = real kick x bass)
   if (F.beats !== SOUL.lastBeats){
     if (SOUL.lastBeats >= 0 && groove > 0.25){ const st2 = (0.45 + 0.55*F.bStr)*(0.45 + 0.55*F.bassN)*Math.min(1, groove*1.25)*(F.bpm > 150 ? 0.75 : 1);
-      SOUL.V[0] += 1.9*st2*I; SOUL.kicks++; }
+      SOUL.V[0] += 3.0*st2*I; SOUL.kicks++; }
     SOUL.lastBeats = F.beats;
   }
-  // LEVEL 2 · powerful accent
-  if (EV.accT !== SOUL.lastAcc){ if (EV.accT > 0 && now - EV.accT < 500){ SOUL.V[1] += 1.6*EV.lvl*I; SOUL.swV += 0.8*EV.lvl; SOUL.accents++; } SOUL.lastAcc = EV.accT; }
-  // LEVEL 3 · drop: dispersal into a wide magnetic field, then physical reconstruction
-  if (D.lastDropIdx !== SOUL.lastDrop){ if (D.lastDropIdx > SOUL.lastDrop && D.dropDt >= 0 && D.dropDt < 1){ SOUL.V[2] += 1.25*I*Math.min(D.inten, 1.2); SOUL.swV += 2.6; SOUL.drops++; } SOUL.lastDrop = D.lastDropIdx; }
-  // three damped magnetic springs (sub-stepped: stable at any frame rate)
-  const W = [2*Math.PI*2.0, 2*Math.PI*0.85, 2*Math.PI*0.32], Z = [0.55, 0.7, 0.9], CAP = [0.5, 0.8, 1.1];
+  // LEVEL 2 · powerful accent: much wider, swirling streams
+  if (EV.accT !== SOUL.lastAcc){ if (EV.accT > 0 && now - EV.accT < 500){ SOUL.V[1] += 4.6*(0.5 + 0.5*EV.lvl)*I; SOUL.swV += 2.2*EV.lvl; SOUL.accents++; } SOUL.lastAcc = EV.accT; }
+  // LEVEL 3 · drop: the symbol dissolves into a 3-D cloud, then magnetic attraction rebuilds it
+  if (D.lastDropIdx !== SOUL.lastDrop){ if (D.lastDropIdx > SOUL.lastDrop && D.dropDt >= 0 && D.dropDt < 1){ SOUL.V[2] += 2.5*I*Math.min(D.inten, 1.2); SOUL.swV += 3.2; SOUL.drops++; } SOUL.lastDrop = D.lastDropIdx; }
+  const W = [2*Math.PI*1.9, 2*Math.PI*0.8, 2*Math.PI*0.3], Z = [0.6, 0.72, 0.92], CAP = [0.4, 0.85, 1.6];
   const steps = Math.max(1, Math.ceil(dt/0.008)), h = dt/steps;
   for (let k = 0; k < steps; k++) for (let j = 0; j < 3; j++){
-    SOUL.V[j] += (-W[j]*W[j]*SOUL.E[j] - 2*Z[j]*W[j]*SOUL.V[j])*h; SOUL.E[j] = clamp(SOUL.E[j] + SOUL.V[j]*h, -0.15, CAP[j]);
+    SOUL.V[j] += (-W[j]*W[j]*SOUL.E[j] - 2*Z[j]*W[j]*SOUL.V[j])*h; SOUL.E[j] = clamp(SOUL.E[j] + SOUL.V[j]*h, -0.1, CAP[j]);
   }
-  // breathing: ballads and quiet passages breathe slowly with the music's swells; silence settles to rest
-  const quiet = F.E1 < 1e-9 ? 0 : 1;                                     // true silence: no signal power at all
-  const bT = quiet*(0.025 + 0.06*(1 - groove)*clamp(0.5 + F.lift, 0, 1.2) + 0.02*F.midN);
+  // history for per-particle delays (fixed buffer, shifted in place: no allocation)
+  SOUL.hT += dt;
+  if (SOUL.hT >= 1/30){ SOUL.hT = 0; SOUL.hist.copyWithin(3, 0, 69); }
+  SOUL.hist[0] = SOUL.E[0]; SOUL.hist[1] = SOUL.E[1]; SOUL.hist[2] = SOUL.E[2];
+  const quiet = F.E1 < 1e-9 ? 0 : 1;                                // true silence: the exact symbol
+  const bT = quiet*(0.15 + 0.6*(1 - groove)*clamp(0.5 + F.lift, 0, 1.2) + 0.2*F.highN);
   SOUL.breath += (bT - SOUL.breath)*(1 - Math.exp(-dt/1.2));
-  SOUL.comp += ((D.acc || 0)*quiet - SOUL.comp)*(1 - Math.exp(-dt/0.8));       // silence is not a build-up for the Soul
-  SOUL.rot += dt*(0.10 + 0.22*F.energy + 0.1*F.highN);
+  SOUL.comp += ((D.acc || 0)*quiet - SOUL.comp)*(1 - Math.exp(-dt/0.8));
   SOUL.sw += SOUL.swV*dt; SOUL.swV *= Math.exp(-dt/1.4);
-  // controlled luminosity: gentle rise with energy, rate-limited (no flashing pixels)
-  const gT = (0.62 + 0.18*F.energy + 0.12*Math.min(1, SOUL.E[0] + SOUL.E[1]))*I;
-  SOUL.gain += clamp(gT - SOUL.gain, -1.5*dt, 0.8*dt);
+  SOUL.sw *= Math.exp(-dt/(SOUL.E[1] + SOUL.E[2] > 0.15 ? 8 : 1.5));     // the swirl unwinds as the symbol re-forms
+  const gT = (0.75 + 0.15*F.energy + 0.15*Math.min(1, SOUL.E[0] + SOUL.E[1]))*I;
+  SOUL.gain += clamp(gT - SOUL.gain, -1.5*dt, 0.8*dt);              // controlled luminosity, rate-limited
   SOUL.costMs += ((performance.now() - t0) - SOUL.costMs)*0.05;
+}
+function sigilColours(){
+  // gold blades and a golden waveform are the identity; the silver blade takes the artwork's light (cyan, violet,
+  // crimson, amber ...) mixed with platinum. Platinum/gold worlds give the silver blade an ice-blue reflection.
+  const vp = SCN.vpal || { main:[0.84, 0.89, 0.97], kind:'platinum' }, m = vp.main;
+  const warmGold = m[0] > 0.9 && m[1] > 0.55 && m[2] < 0.6, chroma = Math.max(...m) - Math.min(...m);
+  const tint = (vp.kind === 'platinum' || warmGold || chroma < 0.2) ? [0.55, 0.78, 1.0] : m;
+  return { A:[1.0, 0.74, 0.32], B:[0.5*0.86 + 0.5*tint[0], 0.5*0.9 + 0.5*tint[1], 0.5*0.97 + 0.5*tint[2]], W:[1.0, 0.8, 0.42] };
 }
 function soulDraw(gl, W, H, now){
   if (!SOUL.on || !LAY.soul || LAY.original || SOUL.broken) { SOUL.drawn = 0; return; }
-  try { soulDrawInner(gl, W, H, now); } catch(e){ SOUL.broken = true; SOUL.drawn = 0; log('Magnetic Soul disabled after an error (the rest keeps running): ' + e.message); try { gl.disable(gl.BLEND); } catch(e2){} }
+  try { soulDrawInner(gl, W, H, now); } catch(e){ SOUL.broken = true; SOUL.drawn = 0; log('Pulse Sigil disabled after an error (the rest keeps running): ' + e.message); try { gl.disable(gl.BLEND); } catch(e2){} }
 }
 function soulDrawInner(gl, W, H, now){
   if (!G.soul){
-    const p = program(gl, VS_SOUL, FS_SOUL), sh = soulShape(SOUL_N[3]);
+    const p = program(gl, VS_SOUL, FS_SOUL), sh = sigilPoints(SOUL_N[3]);
     const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
     const b0 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b0); gl.bufferData(gl.ARRAY_BUFFER, sh.rest, gl.STATIC_DRAW); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 0, 0);
     const b1 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b1); gl.bufferData(gl.ARRAY_BUFFER, sh.seed, gl.STATIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
-    gl.bindVertexArray(null); G.soul = { p, vao, b0, b1 }; soulPlace();
+    gl.bindVertexArray(null); G.soul = { p, vao, b0, b1, ehLoc: gl.getUniformLocation(p.p, 'uEH') };
   }
-  const P = G.soul, u = P.p.u, n = SOUL_N[tier] || 1100; SOUL.n = n;
+  const P = G.soul, u = P.p.u, n = SOUL_N[tier] || 1300; SOUL.n = n;
   gl.useProgram(P.p.p); gl.bindVertexArray(P.vao);
   gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, G.tProt); gl.uniform1i(u.uProt, 3); gl.activeTexture(gl.TEXTURE0);
-  const cine = CINE.on && !SCN.portal, asp = W/H;
-  gl.uniform1f(u.uProtOn, cine ? 1 : 0); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect);
-  gl.uniform4f(u.uCamV, LAY.camera ? CINE.vcx : 0.5, LAY.camera ? CINE.vcy : 0.5, LAY.camera ? CINE.z : 1.02, 0);
-  gl.uniform4f(u.uE, SOUL.E[0], SOUL.E[1], SOUL.E[2], SOUL.comp);
-  gl.uniform4f(u.uPlace, SOUL.x*2 - 1, 1 - SOUL.y*2, SOUL.h*2, asp);
-  gl.uniform1f(u.uTime, now/1000); gl.uniform1f(u.uRot, SOUL.rot); gl.uniform1f(u.uSwirl, SOUL.sw); gl.uniform1f(u.uBreath, SOUL.breath);
-  gl.uniform1f(u.uPt, 5.2*H/810*(0.8 + 0.2*SOUL.scale));
-  const vp = SCN.vpal || { main:[0.84, 0.89, 0.97] }; gl.uniform3f(u.uTint, vp.main[0], vp.main[1], vp.main[2]);
-  gl.uniform1f(u.uGain, SOUL.gain*(LAY.env ? D.light : 1));
+  const asp = W/H, wN = SOUL.w*2;                                    // fixed screen anchor: no camera, no zoom, same on every artwork
+  gl.uniform3fv(P.ehLoc, SOUL.hist);
+  gl.uniform4f(u.uPlace, SOUL.x*2 - 1, 1 - SOUL.y*2, wN, asp);
+  const right = SOUL.x + SOUL.w/2; gl.uniform1f(u.uRoomR, clamp((0.985 - right)/(SOUL.w*1.2), 0.2, 1));
+  gl.uniform1f(u.uTime, now/1000); gl.uniform1f(u.uSwirl, SOUL.sw); gl.uniform1f(u.uBreath, SOUL.breath); gl.uniform1f(u.uComp, SOUL.comp);
+  gl.uniform1f(u.uPt, Math.max(1.6, 3.2*H/1080*(0.7 + 0.3*SOUL.w/0.15)));
+  const c = sigilColours(); gl.uniform3f(u.uColA, ...c.A); gl.uniform3f(u.uColB, ...c.B); gl.uniform3f(u.uColW, ...c.W);
+  gl.uniform1f(u.uGain, SOUL.gain*(LAY.env ? Math.min(D.light, 1.05) : 1)*1.0);
   gl.drawArrays(gl.POINTS, 0, n); SOUL.drawn = n;
   gl.disable(gl.BLEND);
 }
@@ -1936,6 +1955,7 @@ async function beginInner(mode, opts){
   PL.tEnded = 0; PL.gapOpen = false; PL.audGapOpen = false; PL.next = null; PL.prepP = null; PL.preparing = false; PL.switching = false; PL.cur = null;
   running = true; userStop = false; setPauseState(false); last = 0; t0 = performance.now(); st.prevT = t0; logLines.length = 0;
   // every counter is per session: an earlier recovery can never satisfy a new benchmark
+  soulSessionReset();                                   // 1.1.4: Sigil + accent counters are per session (were cumulative)
   Object.assign(st, { songs:0, skips:0, gaps:[], audGaps:[], swapWaits:0, stalls:0, sysPause:0, ctxRecover:0, errors:0, watchdog:0,
     glLost:0, glRestored:0, glErrors:0, glFlags:0, fsLost:0, bg:0, late:0, worst:0, frames:0, ticks:0, prevF:0, flashMax:0, redFlashMax:0 });
   ftimes.fill(0); fpos = 0; jankWin = 0; cleanWin = 0; glErrRun = 0; hiE = 0; prbReset();
@@ -2162,11 +2182,11 @@ function hud(){
     'DESYNC LIVE STUDIO ' + VERSION + ' · ' + showMode.toUpperCase() + '   elapsed ' + fmt((now - t0)/1000) + '\n' +
     'song ' + (Q.idx + 1) + '/' + Q.order.length + ' ' + (s ? s.title : '-') + ' · ' + fmt(el.currentTime) + ' / ' + (isFinite(el.duration) ? fmt(el.duration) : '?') +
     ' · played ' + st.songs + ' · skipped ' + st.skips + ' · next ' + (PL.next ? PL.next.song.title : (PL.preparing ? 'preparing' : '-')) + '\n' +
-    'scene ' + SCN.name + (CINE.on ? ' · CINEMATIC · ' + CINE.part + ' · cam z ' + CINE.z.toFixed(3) + (SCN.textBox ? ' · title detected' : '') + ' · vortex ' + (SCN.vpal ? SCN.vpal.kind : '-') : ' · classic') + ' · soul ' + (SOUL.on ? SOUL.drawn + ' p ' + SOUL.side + ' ' + SOUL.costMs.toFixed(2) + ' ms cpu' : 'OFF') + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
+    'scene ' + SCN.name + (CINE.on ? ' · CINEMATIC · ' + CINE.part + ' · cam z ' + CINE.z.toFixed(3) + (SCN.textBox ? ' · title detected' : '') + ' · vortex ' + (SCN.vpal ? SCN.vpal.kind : '-') : ' · classic') + ' · sigil ' + (SOUL.on ? SOUL.drawn + ' p · cpu ' + SOUL.costMs.toFixed(2) + ' ms · session: ' + SOUL.kicks + ' beats / ' + SOUL.accents + ' accents / ' + SOUL.drops + ' drops' : 'OFF') + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
     'render ' + st.fps + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · tier ' + (qMode === 'auto' ? 'AUTO ' : '') + T.name + ' · canvas ' + cv.width + 'x' + cv.height + '\n' +
     'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · errors ' + st.glErrors + ' · res ' + JSON.stringify(resCounts()) + '\n' +
     'director ' + D.phase + ' · light ' + D.light.toFixed(2) + ' · drops auto ' + D.autoN + ' / manual ' + D.manN + ' · intensity ' + D.inten.toFixed(2) + '\n' +
-    'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + (F.locked ? ' · beat clock LOCKED' : ' · beat clock free') + ' · accents ' + EV.n + ' (score ' + (EV.scLast || 0).toFixed(1) + '/' + (EV.thrLast || 0).toFixed(1) + ')' + ' · raw out latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) + '/' + ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms' + ' · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · out latency ' + (F.lat || 0).toFixed(0) + ' ms · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
+    'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + (F.locked ? ' · beat clock LOCKED' : ' · beat clock free') + ' · accents (session) ' + EV.n + ' (score ' + (EV.scLast || 0).toFixed(1) + '/' + (EV.thrLast || 0).toFixed(1) + ')' + ' · raw out latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) + '/' + ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms' + ' · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · out latency ' + (F.lat || 0).toFixed(0) + ' ms · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
     'audio ' + A.ac.state + ' · buffering ' + st.stalls + ' · sys-pauses ' + st.sysPause + ' · errors ' + st.errors + ' · gaps ' + st.gaps.map(x => x.toFixed(0)).join(',') + ' ms · wake ' + (wakeHeld() ? 'ON' : 'off') + '\n' +
     '--- log ---\n' + logLines.join('\n');
 }
@@ -2302,8 +2322,8 @@ async function benchmark(){
       ok(!stats.extraDrops, 'no extra automatic drops (' + (stats.extraDrops || 0) + ')'),
       ok(st.gaps.length >= 1 && Math.max(...st.gaps) < 500, 'song transition gap ' + (st.gaps.length ? Math.max(...st.gaps).toFixed(0) + ' ms' : 'none') + ' (< 500)'),
       ok(st.flashMax <= 3 && st.redFlashMax <= 3, 'flash safety ' + st.flashMax + ' / red ' + st.redFlashMax + ' per s (<= 3)')];
-    const info = 'INFO  Magnetic Soul ' + (SOUL.on ? 'ON · ' + SOUL.n + ' particles (tier ' + TIERS[tier].name + ') · CPU ' + SOUL.costMs.toFixed(2) + ' ms/frame · reacted to ' + SOUL.kicks + ' beats, ' + SOUL.accents + ' accents, ' + SOUL.drops + ' drops' : 'OFF') +
-      '\nINFO  musical events this run: level 2 accents ' + EV.n + ' · level 3 drops ' + (D.autoN + D.manN) + ' · raw output latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) : '-') + ' ms (base ' + (A && A.ac ? ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms)';
+    const info = 'INFO  Pulse Sigil ' + (SOUL.on ? 'ON · ' + SOUL.n + ' particles (tier ' + TIERS[tier].name + ') · CPU ' + SOUL.costMs.toFixed(2) + ' ms/frame · this session: ' + SOUL.kicks + ' beats, ' + SOUL.accents + ' accents, ' + SOUL.drops + ' drops' : 'OFF') +
+      '\nINFO  musical events this session: level 2 accents ' + EV.n + ' · level 3 drops ' + D.autoN + ' (last song)' + ' · raw output latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) : '-') + ' ms (base ' + (A && A.ac ? ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms)';
     const txt = 'BENCHMARK RESULT\n' + res.join('\n') + '\n' + info + '\n\n' + rep;
     $('report').textContent = txt; lastReport = txt; BENCH = null; BENCH_MEDIA = null; probeOn = false; BENCH_RESULT = res; setMsg('Benchmark finished.'); } };
   BENCH.stats = stats;
@@ -2334,10 +2354,11 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   if (b.dataset.tab === 'system') sysInfo();
 });
 $('visual').value = VIS.cinema ? 'cinema' : 'classic';
-$('soulOn').checked = SOUL.on; $('soulPlace').value = SOUL.place; $('soulScale').value = SOUL.scale; $('soulInten').value = SOUL.inten;
+$('soulOn').checked = SOUL.on; $('soulX').value = SOUL.x; $('soulY').value = SOUL.y; $('soulW').value = SOUL.w; $('soulInten').value = SOUL.inten;
 $('soulOn').onchange = () => { SOUL.on = $('soulOn').checked; soulSave(); };
-$('soulPlace').onchange = () => { SOUL.place = $('soulPlace').value; soulSave(); soulPlace(); };
-$('soulScale').oninput = () => { SOUL.scale = +$('soulScale').value; soulSave(); soulPlace(); };
+$('soulX').oninput = () => { SOUL.x = +$('soulX').value; soulSave(); };
+$('soulY').oninput = () => { SOUL.y = +$('soulY').value; soulSave(); };
+$('soulW').oninput = () => { SOUL.w = +$('soulW').value; soulSave(); };
 $('soulInten').oninput = () => { SOUL.inten = +$('soulInten').value; soulSave(); };
 $('visual').onchange = () => { VIS.cinema = $('visual').value === 'cinema'; try { localStorage.setItem('desync.visual', VIS.cinema ? 'cinema' : 'classic'); } catch(e){} };
 $('inten').oninput = () => { $('intenV').textContent = (+$('inten').value).toFixed(2); };
@@ -2459,7 +2480,7 @@ async function sysInfo(){
   const j = journalRead(); if (j) offerResume(j);
   window.DS = { LIB, Q, PL, D, F, st, RES, resCounts, begin, stopShow, skip, setPause, importFiles, loadLibrary, refreshUI, dbAll, dbPut, dbDel, fsRemove,
     journalRead, benchmark, get running(){ return running; }, get A(){ return A; }, get G(){ return G; }, get glOK(){ return glOK; }, get BENCH_RESULT(){ return BENCH_RESULT; },
-    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, SOUL, EV, soulPlace, soulRect, SOUL_AVOID, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog };
+    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, SOUL, EV, sigilPoints, sigilColours, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog };
 })();
 </script>
 </body>
