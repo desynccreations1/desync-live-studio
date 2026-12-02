@@ -1,0 +1,1840 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>DESYNC LIVE STUDIO</title>
+<!--
+  DESYNC LIVE STUDIO · M1 · M1 1.0.1
+  One engine for every song and artwork. Auto DJ, Manual DJ, Library, Broadcast view.
+  - Audio: the A2.1 graph (element -> song gain -> bus -> analyser -> destination, L/R splitter) and its
+    recovery logic are preserved; only the 'ended' callback now advances the queue.
+  - Visuals are disposable: any WebGL failure shows the static artwork and NEVER touches audio.
+  - Private media stays on this tablet (OPFS / IndexedDB). Nothing is uploaded anywhere.
+-->
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#000;color:#f1e3c2;overflow:hidden;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-tap-highlight-color:transparent}
+button{font:inherit;font-size:15px;padding:9px 14px;border-radius:9px;border:1px solid #6b5a35;background:#15130f;color:#f1e3c2}
+button.go{background:#3a2e14;border-color:#d8b56a}
+button.stop{background:#4a1015;border-color:#d05a5a}
+button:disabled{opacity:.4}
+input,select{font:inherit;font-size:15px;color:#eee;background:#14120e;border:1px solid #3d3322;border-radius:8px;padding:7px}
+[hidden]{display:none!important}
+/* ---------- On-Air stage ---------- */
+#stage{position:fixed;left:50%;top:50%;width:100vw;height:56.25vw;max-height:100vh;max-width:177.7778vh;
+  transform:translate(-50%,-50%);overflow:hidden;background:#040406;contain:strict;z-index:1}
+body.manual #stage{left:12px;top:12px;transform:none;width:min(60vw,104vh);height:calc(min(60vw,104vh)*0.5625)}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block}
+#fallback{position:absolute;inset:-4%;background:#050507 center/cover no-repeat;filter:brightness(.92);will-change:transform}
+#brand{position:absolute;right:4.5%;top:6.5%;text-align:right;font-size:1.7vmin;letter-spacing:.42em;color:#e8d7b0;opacity:.55;pointer-events:none}
+#brand small{display:block;font-size:1.05vmin;letter-spacing:.32em;opacity:.7;margin-top:.7vmin}
+#title{position:absolute;left:5%;bottom:8%;font-size:3.2vmin;font-weight:300;letter-spacing:.28em;color:#f3e6c8;
+  opacity:0;transition:opacity 2.5s ease;text-shadow:0 0 1.5vmin rgba(0,0,0,.9);pointer-events:none}
+#title.on{opacity:.92}
+#endcard{position:absolute;inset:0;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  opacity:0;transition:opacity 3s ease;pointer-events:none}
+#endcard.on{opacity:1}
+#endcard b{font-weight:300;letter-spacing:.5em;font-size:4vmin;color:#e9d3a0}
+#endcard span{margin-top:2vmin;letter-spacing:.3em;font-size:1.8vmin;color:#bda878}
+#calib{position:absolute;inset:0;pointer-events:none;border:.6vmin solid #e7c97a}
+#calib i{position:absolute;font-style:normal;font-size:2.4vmin;color:#e7c97a;background:#000a;padding:.4vmin 1vmin}
+#calib .c{left:50%;top:50%;transform:translate(-50%,-50%);font-size:3vmin;text-align:center}
+#calib .lr{top:40%;font-size:6vmin;opacity:.25;transition:opacity .2s}
+#calib .lr.on{opacity:1}
+#fade{position:fixed;inset:0;background:#000;opacity:0;transition:opacity 1.2s ease;pointer-events:none;z-index:5}
+#fade.on{opacity:1}
+#hud{position:fixed;left:8px;top:8px;z-index:20;background:rgba(0,0,0,.74);color:#e7c97a;font:11.5px/1.45 monospace;
+  padding:8px 10px;border-radius:6px;white-space:pre;pointer-events:none;max-width:96vw;overflow:hidden}
+#tools{position:fixed;left:50%;bottom:8px;transform:translateX(-50%);z-index:25;display:flex;gap:6px;flex-wrap:wrap;justify-content:center;max-width:98vw}
+#tools button{font-size:13px;padding:7px 9px}
+#tools button.off{opacity:.45;text-decoration:line-through}
+#panel{position:fixed;inset:0;z-index:30;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
+#panel .box{display:grid;grid-template-columns:repeat(3,auto);gap:12px;background:#0d0c0a;padding:18px;border-radius:14px;border:1px solid #5a4a2a}
+#tapres{position:fixed;inset:0;z-index:60;background:#000d;display:flex;align-items:center;justify-content:center;font-size:24px;color:#e9d3a0;text-align:center}
+/* ---------- Control Room ---------- */
+#control{position:fixed;inset:0;z-index:40;overflow:auto;background:radial-gradient(ellipse at 50% 0%,#1a1610 0%,#070605 60%)}
+body.manual #control{left:calc(min(60vw,104vh) + 24px);background:#070605}
+body.onair #control{display:none}
+.wrap{max-width:980px;margin:0 auto;padding:16px}
+header{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+header h1{margin:0;font-weight:300;letter-spacing:.3em;font-size:22px;color:#e9d3a0}
+header small{opacity:.55;letter-spacing:.15em}
+nav{display:flex;gap:6px;margin:14px 0;flex-wrap:wrap}
+nav button.sel{background:#3a2e14;border-color:#d8b56a}
+.card{border:1px solid #3d3322;border-radius:12px;background:rgba(10,9,7,.9);padding:14px;margin-bottom:12px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.list{max-height:52vh;overflow:auto;border-top:1px solid #2a2418}
+.item{display:flex;gap:10px;align-items:center;padding:7px 2px;border-bottom:1px solid #2a2418}
+.item img{width:72px;height:40px;object-fit:cover;border-radius:4px;background:#111;flex:none}
+.item .t{flex:1;min-width:120px}
+.item .t small{display:block;opacity:.55;font-size:12px}
+.bad{color:#ff9d6a}
+.ok{color:#9be29b}
+#msg{min-height:1.3em;color:#ffd77a;white-space:pre-wrap}
+pre.rep{font:12px/1.5 monospace;color:#f3e3b3;background:#120f08;border:1px solid #4a3c1f;border-radius:8px;padding:10px;white-space:pre-wrap;margin:8px 0}
+label.ck{display:flex;gap:6px;align-items:center}
+.mini{font-size:12px;opacity:.6}
+#dlg{position:fixed;inset:0;z-index:70;background:#000c;display:flex;align-items:center;justify-content:center}
+#dlg .card{max-width:520px}
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="fallback" hidden></div>
+  <canvas id="gl"></canvas>
+  <div id="brand">DESYNC CREATIONS<small>OUT OF SYNC WITH THE NOISE</small></div>
+  <div id="title"></div>
+  <div id="calib" hidden><i style="left:1%;top:1%">TOP-LEFT</i><i style="right:1%;top:1%">TOP-RIGHT</i><i style="left:1%;bottom:1%">BOTTOM-LEFT</i>
+    <i style="right:1%;bottom:1%">BOTTOM-RIGHT</i><i class="lr" id="cL" style="left:6%">◀ LEFT</i><i class="lr" id="cR" style="right:6%">RIGHT ▶</i>
+    <i class="c">BROADCAST CHECK · 16:9<br><span style="font-size:2vmin">all four corners and both labels must be visible on YouTube</span></i></div>
+  <div id="endcard"><b>DESYNC CREATIONS</b><span id="endtxt">THANK YOU FOR LISTENING</span></div>
+</div>
+<div id="fade"></div>
+<div id="hud" hidden></div>
+<div id="tools" hidden>
+  <button id="tSkip">Skip ▶▶</button><button id="tPause">Pause</button><button id="tDrop">Cinematic event</button><button id="tOrig">CINEMATIC</button>
+  <button data-l="fog">Fog</button><button data-l="debris">Particles</button><button data-l="vortex">Vortex</button>
+  <button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
+</div>
+<div id="panel" hidden><div class="box">
+  <button id="pSkip">Skip song</button><button id="pPause">Pause</button><button id="pHud">Diagnostics</button>
+  <button id="pFs">Fullscreen</button><button id="pStopAfter">Stop after this song</button><button id="pStop" class="stop">STOP NOW</button>
+  <button id="pClose" style="grid-column:1/4">Close (this panel is visible on the stream)</button>
+</div></div>
+<div id="tapres" hidden></div>
+<div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
+
+<div id="control"><div class="wrap">
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1 1.0.1</small><small id="stor"></small></header>
+  <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
+  <div id="msg"></div>
+
+  <section data-pane="show">
+    <div class="card">
+      <div class="row"><b>Play from</b><select id="srcList"></select></div>
+      <div class="row"><b>Order</b><select id="order"><option value="seq">Sequential</option><option value="shuffle">Shuffle</option></select>
+        <label class="ck"><input type="checkbox" id="repeat" checked> Repeat when the playlist ends</label></div>
+      <div class="row"><b>Scheduled end</b><select id="stopMode"><option value="none">None (play forever)</option><option value="songs">After N songs</option><option value="time">At a clock time</option></select>
+        <input id="stopN" type="number" min="1" value="12" style="width:80px" hidden><input id="stopT" type="time" value="23:00" hidden></div>
+      <div class="row"><b>Quality</b><select id="qual"><option value="auto">Auto</option><option value="0">Low</option><option value="1">Medium</option><option value="2">High</option><option value="3">Ultra</option></select>
+        <b>Intensity</b><input type="range" id="inten" min="0.5" max="1.5" step="0.05" value="1"><span id="intenV">1.00</span></div>
+      <div class="row">
+        <button id="bAuto" class="go">START AUTO DJ (broadcast)</button>
+        <button id="bManual">MANUAL DJ</button>
+        <button id="bPreview">PREVIEW (windowed, diagnostics)</button>
+      </div>
+      <div class="mini">Before going live: charger connected · Do Not Disturb on · battery saver off · do not plug or unplug headphones ·
+        Streamlabs: GO LIVE with "Entire screen", wait for a good connection, then return here and start.
+        Entire-screen capture shows EVERYTHING on the tablet: the two-finger panel and any notification will be visible on the stream.</div>
+      <pre class="rep" id="preflight" hidden></pre>
+    </div>
+    <div class="card" id="manualCard" hidden>
+      <div class="row"><b>Manual DJ</b><span id="nowPlaying" class="mini"></span></div>
+      <div class="row"><button id="mPause">Pause</button><button id="mSkip">Skip ▶▶</button><button id="mDrop">Cinematic event</button>
+        <label class="ck"><input type="checkbox" id="mStopAfter"> Stop after this song</label><button id="mStop" class="stop">Stop</button></div>
+      <div class="list" id="mQueue"></div>
+    </div>
+    <pre class="rep" id="report" hidden></pre>
+  </section>
+
+  <section data-pane="library" hidden>
+    <div class="card">
+      <div class="row"><b>Import songs and artworks</b> <input type="file" id="imp" multiple accept="audio/*,image/*,.flac,.wav,.mp3,.m4a,.aac,.ogg,.webp"></div>
+      <div class="mini">Select many files at once. A song and an image with the same file name (e.g. "05 Bitter Sweet.mp3" + "05 Bitter Sweet.jpg") are paired automatically. Files stay on this tablet.</div>
+      <pre class="rep" id="impLog" hidden></pre>
+      <div class="row"><input id="search" placeholder="Search" style="flex:1"><span id="libCount" class="mini"></span></div>
+      <div class="list" id="libList"></div>
+    </div>
+  </section>
+
+  <section data-pane="playlists" hidden>
+    <div class="card">
+      <div class="row"><select id="plSel"></select><button id="plNew">New</button><button id="plRen">Rename</button><button id="plDel" class="stop">Delete</button></div>
+      <div class="row"><select id="plAddSel" style="flex:1"></select><button id="plAdd">Add song</button><button id="plAddAll">Add all</button></div>
+      <div class="list" id="plList"></div>
+    </div>
+  </section>
+
+  <section data-pane="system" hidden>
+    <div class="card">
+      <div class="row"><button id="bBench" class="go">BENCHMARK (60 s)</button><button id="bCheck">BROADCAST CHECK (corners + L/R tone)</button></div>
+      <div class="row"><button id="bExport">Backup: export library</button><label>Restore: <input type="file" id="bImport" accept=".json,application/json"></label></div>
+      <div class="row"><button id="bPersist">Request persistent storage</button></div>
+      <pre class="rep" id="sysInfo"></pre>
+      <pre class="rep" id="lastLog"></pre>
+    </div>
+  </section>
+</div></div>
+
+<script>
+'use strict';
+const VERSION = 'M1 1.0.1';
+const $ = id => document.getElementById(id);
+const FRAME = 1000 / 30;
+const stage = $('stage'), cv = $('gl');
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, k) => a + (b - a) * k;
+function fmt(sec){ sec = Math.max(0, sec|0); return ((sec/60)|0) + ':' + String(sec%60).padStart(2,'0'); }
+const sleep = ms => new Promise(r => later(r, ms));
+
+/* ================= RESOURCE REGISTRY (multi-hour runs: nothing may accumulate) ================= */
+const RES = { timers:new Set(), intervals:new Set(), urls:new Set(), tex:0 };
+function later(fn, ms){ const id = setTimeout(() => { RES.timers.delete(id); fn(); }, ms); RES.timers.add(id); return id; }
+function every(fn, ms){ const id = setInterval(fn, ms); RES.intervals.add(id); return id; }
+function cancel(id){ if (!id) return; clearTimeout(id); clearInterval(id); RES.timers.delete(id); RES.intervals.delete(id); }
+function mkURL(blob){ const u = URL.createObjectURL(blob); RES.urls.add(u); return u; }
+function freeURL(u){ if (u && RES.urls.has(u)){ URL.revokeObjectURL(u); RES.urls.delete(u); } }
+function resCounts(){ return { timers:RES.timers.size, intervals:RES.intervals.size, urls:RES.urls.size, textures:RES.tex,
+  heapMB: performance.memory ? +(performance.memory.usedJSHeapSize/1048576).toFixed(1) : -1 }; }
+
+let A = null, running = false, userStop = false, raf = 0, last = 0, t0 = performance.now();
+let artImg = null, showMode = 'show';
+const logLines = [], fullLog = [];
+function log(m){ const line = fmt((performance.now()-t0)/1000) + '  ' + m; logLines.unshift(line); if (logLines.length > 9) logLines.length = 9;
+  fullLog.push(new Date().toISOString().slice(11,19) + ' ' + m); if (fullLog.length > 400) fullLog.shift(); }
+function setMsg(t){ $('msg').textContent = t; }
+const st = { frames:0, ticks:0, late:0, worst:0, stalls:0, sysPause:0, ctxRecover:0, errors:0,
+  glLost:0, glRestored:0, glErrors:0, glFlags:0, fsLost:0, bg:0, prevF:0, prevT:0, fps:0,
+  songs:0, skips:0, gaps:[], audGaps:[], watchdog:0, swapWaits:0, flashMax:0, redFlashMax:0 };
+
+/* ================= AUDIO — A2.1 graph and recovery (only the 'ended' target differs) ================= */
+function buildAudio(loop){
+  const ac = new AudioContext({ latencyHint: 'playback' });
+  const el = new Audio();
+  el.preload = 'auto'; el.loop = loop;
+  const src  = ac.createMediaElementSource(el);
+  const song = ac.createGain();
+  const bus  = ac.createGain();
+  const an   = ac.createAnalyser(); an.fftSize = 1024; an.smoothingTimeConstant = 0.82;
+  const split = ac.createChannelSplitter(2);
+  const anL = ac.createAnalyser(), anR = ac.createAnalyser(); anL.fftSize = anR.fftSize = 512;
+  src.connect(song); song.connect(bus); bus.connect(an); an.connect(ac.destination);
+  bus.connect(split); split.connect(anL, 0); split.connect(anR, 1);
+  el.addEventListener('error', () => {
+    st.errors++;
+    const c = el.error ? el.error.code : 0;
+    const why = ['', 'aborted', 'network/read error', 'decode error (corrupt file?)', 'format not supported by Chrome'][c] || ('code ' + c);
+    log('AUDIO ERROR: ' + why);
+    if (!running) setMsg('Audio error: ' + why + '\nTry WAV, MP3 (320 kbps) or M4A/AAC.');
+  });
+  el.addEventListener('waiting', () => { if (running) { st.stalls++; log('audio buffering'); } });
+  el.addEventListener('pause', () => {
+    if (running && !userStop && !el.ended) {
+      st.sysPause++; log('paused by system -> resuming');
+      setTimeout(() => { if (running && el.paused) el.play().catch(e => log('resume failed: ' + e.name)); }, 700);
+    }
+  });
+  el.addEventListener('ended', () => { if (running && !el.loop) { onEnded(); } });
+  ac.onstatechange = () => {
+    if (running && ac.state !== 'running' && ac.state !== 'closed') {
+      st.ctxRecover++; log('audio engine ' + ac.state + ' -> resume');
+      ac.resume().catch(() => {});
+    }
+  };
+  return { ac, el, song, bus, an, anL, anR, freq: new Uint8Array(an.frequencyBinCount) };
+}
+
+
+
+/* ================= AUDIO FEATURES (read-only: the analyser is only READ, the audio graph is untouched) =================
+   v0.3.2 findings: getByteFrequencyData clips loud masters at 255 (maxDecibels -30) and the analyser's
+   0.82 smoothing blurs every kick. So:
+   - spectrum: getFloatFrequencyData (no clipping) converted to LINEAR power -> real dynamics
+   - kicks: getFloatTimeDomainData (never smoothed) -> 120 Hz low-pass -> envelope -> adaptive Schmitt trigger,
+     evaluated on EVERY display refresh (not only on 30 fps render frames) */
+const F = { bassN:0, midN:0, highN:0, trans:0, lo:[0,0,0], hi:[-300,-300,-300], n:0,
+  Es:0, E1:0, E8:0, E30:0, S:0.5, lift:0, energy:0, bS:0, b30:0, hS:0, h8:0,
+  kEnv:0, kMin:1, kMax:0, kArmed:true, kLast:-1e9, kStr:0, kicks:0, ioi:[], bpm:0, conf:0, mod:1, kPulse:0, bPulse:0, groove:0,
+  lastBT:0, fr:null, td:null };
+function bandP(fr, i0, i1){ let s = 0; for (let i = i0; i < i1; i++){ const v = fr[i]; if (v > -200) s += Math.pow(10, v/10); } return s; }
+function anormDb(i, x, dt){                          // adaptive range in dB: instant min/max, slow relax
+  const kUp = 1 - Math.exp(-dt/8), kDn = 1 - Math.exp(-dt/20);
+  F.lo[i] = x < F.lo[i] ? x : F.lo[i] + (x - F.lo[i])*kUp;
+  F.hi[i] = x > F.hi[i] ? x : F.hi[i] + (x - F.hi[i])*kDn;
+  return clamp((x - F.lo[i]) / Math.max(F.hi[i] - F.lo[i], 6), 0, 1);
+}
+function beatTick(now){                             // called on every requestAnimationFrame tick
+  if (!F.td) F.td = new Float32Array(A.an.fftSize);
+  const dt = Math.min(0.1, Math.max(0.004, (now - (F.lastBT || now))/1000)); F.lastBT = now;
+  const td = F.td; A.an.getFloatTimeDomainData(td);
+  const sr = A.ac.sampleRate, a = 1 - Math.exp(-2*Math.PI*120/sr);
+  let y1 = 0, y2 = 0, s = 0, n = 0;
+  for (let i = 0; i < td.length; i++){ y1 += a*(td[i] - y1); y2 += a*(y1 - y2); if (i >= 256){ s += y2*y2; n++; } }
+  const env = Math.sqrt(s / Math.max(n, 1)); F.kEnv = env;
+  F.kMax = env > F.kMax ? env : F.kMax + (env - F.kMax)*(1 - Math.exp(-dt/2.5));
+  F.kMin = env < F.kMin ? env : F.kMin + (env - F.kMin)*(1 - Math.exp(-dt/1.0));
+  const range = F.kMax - F.kMin, hiT = F.kMin + 0.68*range, loT = F.kMin + 0.35*range;
+  const per = F.bpm > 0 ? 60000/F.bpm : 0;            // once the tempo is confident, ignore off-beat bass notes
+  const gap = (F.conf > 0.6 && now - F.kLast < 3*per) ? Math.max(230, 0.7*per) : 230;
+  F.mod = F.kMax / Math.max(F.kMin, 1e-5);           // low-band modulation depth: a drone/pad gives ~1, kicks give >> 1
+  const onGrid = now - F.kLast > gap;                  // confidence-based: a strong accent off the grid is still an event
+  if (F.kArmed && env > hiT && F.kMax > 0.004 && F.mod > 1.8 && now - F.kLast > 230 && (onGrid || env > 0.92*F.kMax)){
+    F.kArmed = false;
+    const ioi = (now - (F.kGrid || F.kLast))/1000;          // tempo uses on-grid kicks only; accents never skew it
+    if (onGrid){ F.kGrid = now; if (ioi > 0.25 && ioi < 1.5){ F.ioi.push(ioi); if (F.ioi.length > 16) F.ioi.shift(); } }
+    F.kLast = now; F.kStr = clamp(env / Math.max(F.kMax, 1e-6), 0, 1); F.kicks++;
+    if (F.ioi.length >= 4){
+      const srt = F.ioi.slice().sort((x, y) => x - y), med = srt[srt.length >> 1];
+      const inl = F.ioi.filter(x => Math.abs(x/med - 1) < 0.1), m2 = inl.reduce((a, b) => a + b, 0) / Math.max(1, inl.length); let bpm = 60/(m2 || med); /* mean of inliers: no frame quantisation */ while (bpm < 85) bpm *= 2; while (bpm > 180) bpm /= 2;
+      const hits = F.ioi.filter(x => { const r = x/med; return Math.abs(r - Math.round(r)) < 0.08 && Math.round(r) >= 1; }).length;
+      F.bpm = bpm; F.conf = hits / F.ioi.length;
+    }
+    onKick(now);
+  } else if (!F.kArmed && env < loT) F.kArmed = true;
+}
+function analyse(now, dt){
+  if (!F.fr) F.fr = new Float32Array(A.an.frequencyBinCount);
+  const fr = F.fr; A.an.getFloatFrequencyData(fr);
+  const hz = A.ac.sampleRate / A.an.fftSize, bin = f => Math.max(1, Math.round(f / hz));
+  const pB = bandP(fr, bin(40), bin(220)), pM = bandP(fr, bin(280), bin(2000)), pH = bandP(fr, bin(4000), bin(12000));
+  const dB = x => 10*Math.log10(x + 1e-12);
+  F.bassN = F.bassN*0.5 + anormDb(0, dB(pB), dt)*0.5; F.midN = F.midN*0.6 + anormDb(1, dB(pM), dt)*0.4; F.highN = F.highN*0.6 + anormDb(2, dB(pH), dt)*0.4;
+  const E = pB + pM + pH; F.n++;
+  const k = tau => Math.max(1 - Math.exp(-dt/tau), 1/(F.n + 1));       // warm-up: running mean until the window fills
+  F.Es += (E - F.Es)*k(0.3); F.E1 += (E - F.E1)*k(1); F.E8 += (E - F.E8)*k(8); F.E30 += (E - F.E30)*k(30);
+  F.bS += (pB - F.bS)*k(0.3); F.b30 += (pB - F.b30)*k(30); F.hS += (pH - F.hS)*k(0.5); F.h8 += (pH - F.h8)*k(8);
+  const lg = (x, y) => dB(x) - dB(y);                // energy ratios in dB (linear power underneath)
+  const sRaw = clamp(0.5 + lg(F.E8, F.E30)/8 + lg(F.E1, F.E8)/12, 0, 1);
+  F.S += (sRaw - F.S)*(1 - Math.exp(-dt/1.2));       // section intensity 0..1 (0.5 = typical for this song)
+  F.lift = clamp(lg(F.Es, F.E8)/6, -1, 1);
+  const tk = (now - F.kLast)/1000;
+  F.kPulse = Math.exp(-tk/0.11);
+  const per = F.bpm > 0 ? 60/F.bpm : 0;              // tempo-locked pulse: keeps time briefly through a missed kick
+  F.bPulse = (F.conf > 0.55 && per > 0 && tk < 4*per) ? Math.exp(-((tk % per)/0.11)) : F.kPulse;
+  const grooveT = tk < Math.max(1.2, 2.2*per) ? 1 : 0;
+  F.groove += (grooveT - F.groove)*(1 - Math.exp(-dt/(grooveT ? 0.5 : 1.2)));
+  F.trans = Math.max(F.trans*Math.exp(-dt/0.15), F.kPulse*F.kStr);
+  F.energy += ((0.4*F.S + 0.3*F.bassN + 0.3*F.groove) - F.energy)*(1 - Math.exp(-dt/0.4));
+}
+
+
+
+/* ================= CINEMATIC DIRECTOR ================= */
+const D = { drops:[], auto:false, syncIdx:1, inten:1, phase:'DORMANCY', dropDt:-1, lastDropIdx:-1, conv:0, core:0,
+  light:1.0, sat:1.0, desync:0.25, gy:0, vy:0, cam:[0,0,0], shake:[0,0], shock:[0,0], expl:1, sync:false,
+  flashT:[], autoCool:0, prevSongT:0, quiet:0, grace:0, qL:0,
+  vortex:0.35, twist:0.6, burstT:-1e9, rings:[], microCool:0, brk:0, brkB:0, recov:0, build:0, autoN:0, manN:0, lvl:1, pulse:0,
+  sp:{ tr:0.4, orb:0.07, inf:0.06, fog:0.012, flow:0.28, sw:0.3, cam:0.06 },   // speeds (smoothed)
+  ph:{ tr:0, orb:0, inf:0, fog:0, flow:0, sw:0, cam:0 } };                    // phases = integral of speed
+function parseDrops(s){
+  return s.split(/[,;\s]+/).filter(Boolean).map(x => {
+    if (x.includes(':')){ const [m, sec] = x.split(':'); return (+m)*60 + (+sec); } return +x;
+  }).filter(v => isFinite(v) && v > 0).sort((a, b) => a - b);
+}
+const ACC = 14;                                  // seconds of accumulation before a cued drop
+function addDrop(t, acc, test){ D.drops.push({ t, acc, test: !!test }); D.drops.sort((a, b) => a.t - b.t); }
+function testDrop(){
+  if (!running || !A) return;
+  const t = A.el.currentTime + 8; addDrop(t, 8, true); log('TEST DROP armed @ ' + fmt(t) + ' (8 s accumulation)');
+}
+function resetDirector(why){
+  D.brk = 0; D.recov = 0; D.build = 0; D.rings = [];
+  D.drops = D.auto ? [] : D.drops.filter(x => !x.test);
+  D.lastDropIdx = -1; D.gy = 0; D.vy = 0; D.conv = 0; D.core = 0; D.desync = 0.25; D.sync = false; D.autoCool = 0;
+  D.quiet = 0; D.grace = 0;
+  ring.length = 0; ringPos = 0;
+  log('director reset (' + why + ')');
+}
+/* kick -> golden ring wave (up to 4 overlapping), accent kicks -> dust burst from the portal */
+function onKick(now){
+  if (!running) return;
+  const amp = (0.16 + 0.24*F.kStr) * (0.6 + 0.4*F.groove);
+  D.rings.push({ t: now, amp }); if (D.rings.length > 4) D.rings.shift();
+  if (F.kStr > 0.92 && now > D.microCool){ D.burstT = now; D.microCool = now + 1800; }
+}
+/* drop detection: a BREAK (kick absent or bass < 40 % of its 30 s level) lasting >= 3.5 s,
+   then the kick/bass RETURNS strongly (>= 2.2x the break level and >= 60 % of normal) within 1 s.
+   During the break, BUILD rises with break length and with rising high-frequency energy (risers, rolls). */
+function autoDetect(now, songT, dt){
+  const noKick = now - F.kLast > 1500, low = F.bS < 0.4 * F.b30;
+  if (noKick || low){
+    D.brk += dt; D.recov = 0;
+    D.brkB = D.brk < 0.5 ? F.bS : D.brkB + (F.bS - D.brkB)*(1 - Math.exp(-dt/2));
+  } else if (D.brk > 0){
+    D.recov += dt;
+    if (D.brk >= 3.5 && songT > 8 && now > D.autoCool && now - F.kLast < 400 &&
+        F.bS > 2.2 * Math.max(D.brkB, 1e-9) && F.bS > 0.6 * F.b30){
+      D.lvl = clamp(0.55 + (D.brk - 3.5)/10, 0.55, 1);          // short break = smaller event, long build = full collapse
+      addDrop(songT - 0.05, 0, false); D.autoCool = now + 12000; D.autoN++;
+      log('AUTO DROP @ ' + fmt(songT) + ' · break ' + D.brk.toFixed(1) + ' s · level ' + D.lvl.toFixed(2));
+      D.brk = 0; D.recov = 0;
+    } else if (D.recov > 1.0){ D.brk = 0; D.recov = 0; }
+  }
+  const rise = clamp(Math.log10(Math.max(F.hS, 1e-12) / Math.max(F.h8, 1e-12)) * 2, 0, 1);
+  const bT = (D.brk > 2 && D.recov === 0) ? clamp((D.brk - 2)/12, 0, 1)*0.6 + rise*0.4 : 0;
+  D.build = approach(D.build, bT, bT > D.build ? 0.6 : 2.5, dt);
+}
+function approach(cur, tgt, rate, dt){ return cur + (tgt - cur) * (1 - Math.exp(-dt * rate)); }
+function direct(now, dt){
+  const songT = A.el.currentTime;
+  if (songT < D.prevSongT - 1) resetDirector('song looped/restarted');
+  D.prevSongT = songT;
+  if (D.auto) autoDetect(now, songT, dt); else D.build = 0;
+  let P = -1, N = -1;
+  for (let i = 0; i < D.drops.length; i++){ if (D.drops[i].t <= songT) P = i; else { N = i; break; } }
+  const dropDt = P >= 0 ? songT - D.drops[P].t : -1;
+  const accCue = (N >= 0 && D.drops[N].acc > 0) ? clamp(1 - (D.drops[N].t - songT) / D.drops[N].acc, 0, 1) : 0;
+  const acc = Math.max(accCue, D.build * 0.9);
+  // drop crossing -> gravity reversal impulse (velocity only: no teleport)
+  if (P !== D.lastDropIdx){
+    if (P > D.lastDropIdx && dropDt >= 0 && dropDt < 1.0){
+      D.sync = (D.syncIdx === P + 1);
+      if (D.sync) D.desync = 0;                 // SYNC moment: all layers align on the same frame
+      const lv = D.drops[P].test || !D.auto ? 1 : D.lvl;
+      if (D.drops[P].test) D.manN++;
+      if (BENCH && !D.drops[P].test && BENCH.stats && !BENCH.stats.drop) BENCH.stats.drop = D.drops[P].t;
+      D.expl = D.inten * (D.sync ? 1 : 0.72) * lv;
+      D.vy += 3.0 * D.inten * lv;
+      D.rings.push({ t: now, amp: 0.9 * Math.min(D.inten, 1.2) * lv }); if (D.rings.length > 4) D.rings.shift();
+      log('COLLAPSE · drop ' + (P+1) + (D.sync ? ' · SYNC moment' : '') + (D.drops[P].test ? ' · test' : ''));
+    }
+    D.lastDropIdx = P;
+  }
+  let phase = 'DORMANCY';
+  if (dropDt >= 0 && dropDt < 1.6) phase = 'COLLAPSE';
+  else if (dropDt >= 1.6 && dropDt < 8) phase = 'AFTERMATH';
+  else if (dropDt >= 8 && dropDt < 20) phase = 'RECONSTRUCTION';
+  if (acc > 0.02 && !(dropDt >= 0 && dropDt < 8)) phase = accCue >= D.build*0.9 ? 'ACCUMULATION' : 'BUILD-UP';
+  D.phase = phase; D.dropDt = dropDt;
+  const S = F.S, a = acc*acc*(3-2*acc), aft = (dropDt >= 0 && dropDt < 12) ? Math.exp(-dropDt/2.2) : 0;
+
+  // targets per phase
+  let convT = 0, coreT = 0, lightT = 1.0, satT = 1.0, desT = 0.25, gyT = 0, k = 0.6;
+  const G = F.groove;
+  let vortT = 0.22 + 0.3*S + 0.15*G, twT = 0.5 + 0.5*S + 0.3*G;
+  if (phase === 'ACCUMULATION' || phase === 'BUILD-UP'){ convT = a; coreT = a; lightT = lerp(1.0, 0.74, a); satT = lerp(1.0, 0.85, a); desT = lerp(0.25, 1.0, a); gyT = -0.7*a; k = 0.8;
+    vortT = lerp(vortT, 1.05, a); twT = lerp(twT, 3.0, a); }
+  else if (phase === 'COLLAPSE'){ convT = 0; coreT = 0.2; lightT = 1.16; satT = 1.05; desT = D.sync ? 0 : 0.5; k = 0.05;
+    vortT = dropDt < 0.3 ? 1.6 : 0.1; twT = -1.2; }                      // flash, then the vortex implodes and unwinds
+  else if (phase === 'AFTERMATH'){ coreT = 0.05; lightT = lerp(1.1, 1.0, (dropDt-1.6)/6.4); desT = D.sync ? lerp(0, 0.35, clamp((dropDt-2.5)/4,0,1)) : 0.45; k = 0.15;
+    vortT = lerp(0.1, 0.3, (dropDt-1.6)/6.4); twT = 0.2; }
+  else if (phase === 'RECONSTRUCTION'){ lightT = 1.0; desT = 0.3; k = 0.5; vortT = lerp(0.3, 0.22 + 0.3*S, (dropDt-8)/12); }
+  lightT += 0.05 * (F.bassN - 0.5) * (a > 0.02 ? 0.4 : 1) + 0.04 * (S - 0.5);
+  D.sat = approach(D.sat, satT, 1.0, dt);
+  // smoothing (motion with weight)
+  D.conv = lerp(D.conv, convT, 1 - Math.exp(-dt * (convT > D.conv ? 0.9 : 0.5)));
+  D.core = lerp(D.core, coreT, 1 - Math.exp(-dt * 1.5));
+  D.desync = lerp(D.desync, desT, 1 - Math.exp(-dt * (desT < D.desync ? 6 : 0.8)));
+  D.vortex = approach(D.vortex, vortT, phase === 'COLLAPSE' ? 6 : 1.2, dt);
+  D.twist = approach(D.twist, twT, phase === 'COLLAPSE' ? 2.5 : 0.6, dt);
+  // speeds: targets from section intensity + accumulation + aftermath; speeds are smoothed,
+  // positions are the INTEGRAL of speed (no jumps when the speed changes)
+  const T = { tr: 0.30 + 0.6*S + 0.5*G + 1.5*a + 2.6*aft*D.inten,
+              orb: 0.05 + 0.08*S + 0.08*G + 0.32*a + 0.25*aft,
+              inf: 0.05 + 0.06*S + 0.06*G + 0.40*a,
+              fog: 0.010 + 0.018*S + 0.012*G + 0.03*a + 0.05*aft,
+              flow: 0.25 + 0.12*S + 0.08*G + 0.10*a,
+              sw: 0.25 + 0.5*S + 0.5*G + 2.4*a + 1.2*aft,
+              cam: 0.05 + 0.04*S + 0.03*G + 0.10*a };
+  const rate = phase === 'COLLAPSE' ? 2.5 : 0.8;
+  for (const key in T){ D.sp[key] = approach(D.sp[key], T[key], rate, dt); D.ph[key] += D.sp[key] * dt; }
+  // bass drives the rocks: every kick adds a decaying surge to the travel phase (integrated -> no jumps)
+  D.ph.tr += 1.1 * F.kPulse * F.kStr * (0.4 + 0.6*F.bassN) * dt;
+  D.ph.sw += 1.5 * F.bPulse * G * dt;
+  // full-screen pulse level (documented in the HUD): kick x bass x groove, bounded and gentle
+  D.pulse = clamp(F.bPulse * (0.35 + 0.65*F.bassN) * (0.4 + 0.6*G), 0, 1);
+  // micro-events on strong transients (rate-limited): dust burst from the portal + light ripple across the floor rings
+  // light with photosensitivity guard: rise rate limited, <=3 rapid rises per second
+  const nowS = now/1000; D.flashT = D.flashT.filter(x => nowS - x < 1);
+  const up = lightT - D.light;
+  let maxUp = (phase === 'COLLAPSE' && dropDt < 0.15) ? 6 : 1.6;
+  if (D.flashT.length >= 3) maxUp = 0.5;
+  if (up > 0.15 && maxUp > 2) D.flashT.push(nowS);
+  D.light = up > 0 ? D.light + Math.min(up, maxUp*dt) : lerp(D.light, lightT, 1 - Math.exp(-dt*1.2));
+  // gravity: one scalar, integrated (continuous momentum)
+  const acc2 = -k * (D.gy - gyT) - 0.9 * D.vy;
+  D.vy += acc2 * dt; D.gy += D.vy * dt;
+  // camera: orbit on an integrated phase, breathing dolly, push-in during accumulation, pull-back after impact
+  const ts = now/1000, pc = D.ph.cam;
+  D.cam[0] = Math.sin(pc)*0.9; D.cam[1] = Math.cos(pc*0.73)*0.45;
+  D.cam[2] = lerp(D.cam[2], 0.5*Math.sin(ts*0.031) + 1.6*a - (phase === 'AFTERMATH' ? 0.8 : 0), 1 - Math.exp(-dt*0.7));
+  const sh = (dropDt >= 0 && dropDt < 0.8) ? Math.min(0.015, 0.015 * D.inten) * Math.exp(-dropDt*5) : 0;
+  let sx = sh * (Math.sin(ts*71.0) + Math.sin(ts*43.7)*0.6), sy = sh * (Math.cos(ts*67.3) + Math.sin(ts*37.1)*0.6);
+  const vib = 0.0025 * F.kPulse * F.kStr * F.bassN;                // subtle kick vibration, vertical, decays in ~0.1 s
+  sy += vib * (F.kicks % 2 ? 1 : -1) * 0.6; sx += vib * 0.25;
+  const SHAKE_MAX = 0.015, mag = Math.hypot(sx, sy);     // clamp the FINAL displacement, not the components
+  if (mag > SHAKE_MAX){ sx *= SHAKE_MAX/mag; sy *= SHAKE_MAX/mag; }
+  D.shake[0] = sx; D.shake[1] = sy;
+  D.shock[0] = (dropDt >= 0 && dropDt < 1.8) ? dropDt * 0.9 : 0;
+  D.shock[1] = (dropDt >= 0 && dropDt < 1.8) ? (1 - dropDt/1.8) * 0.035 * Math.min(D.inten, 1.2) : 0;
+}
+
+/* Temporal desync: ring buffer of director state; each layer reads it with its own delay */
+const RING = 64, ring = []; let ringPos = 0;
+function pushRing(){ ring[ringPos % RING] = { dropDt: D.dropDt, gy: D.gy, conv: D.conv, energy: F.energy, trans: F.trans, high: F.highN,
+  tr: D.ph.tr, orb: D.ph.orb, inf: D.ph.inf };
+  ringPos++; }
+function readRing(delayFrames){ const n = Math.min(delayFrames|0, Math.min(ringPos, RING) - 1);
+  return ring[(ringPos - 1 - Math.max(0, n) + RING*4) % RING]; }
+
+
+
+/* ================= WEBGL2 RENDERER (disposable) ================= */
+const TIERS = [ { name:'LOW',    scale:0.5,  dust:1536,  shards:24, fog:1 },
+                { name:'MEDIUM', scale:0.6,  dust:3072,  shards:32, fog:2 },
+                { name:'HIGH',   scale:0.7,  dust:6144,  shards:40, fog:3 },
+                { name:'ULTRA',  scale:0.75, dust:8192,  shards:48, fog:3 } ];
+/* independent visual layers (preview toolbar) */
+const LAY = { fog:true, debris:true, vortex:true, camera:true, parallax:true, env:true, sky:true, original:false };
+const MAX_DUST = 10240, MAX_SHARDS = 200;
+let qMode = 'auto', tier = 1, G = null, glOK = false, glFatal = false, glErrRun = 0, disposing = false, lastGlErr = '-';
+const ftimes = new Float32Array(120); let fpos = 0, jankWin = 0, cleanWin = 0;
+let depthImg = null, SCENE = [0.50, 0.415, 0.28, 0.68, 0.51, 0.765, 0.85, 0.0];
+function parseScene(s){
+  const v = s.split(/[,;\s]+/).filter(Boolean).map(Number);
+  const def = [0.50, 0.415, 0.28, 0.68, 0.51, 0.765, 0.85, 0.0];
+  return def.map((d, i) => (isFinite(v[i]) ? v[i] : d));
+}
+
+const VS_BG = `#version 300 es
+void main(){ vec2 p = vec2(float((gl_VertexID<<1)&2), float(gl_VertexID&2)); gl_Position = vec4(p*2.0-1.0,0.0,1.0); }`;
+const FS_BG = `#version 300 es
+precision highp float;
+uniform sampler2D uArt, uNoise, uDepth;
+uniform vec2 uRes, uCam, uSun; uniform vec3 uShock, uPortal; uniform vec4 uScene, uRingR, uRingA;
+uniform float uPulse;
+uniform float uTime, uLight, uSat, uCore, uZoom, uDistort, uMat, uArtAspect;
+uniform float uFlowT, uFogT, uSwirl, uInflowT, uTwist, uVortex, uFogAmt, uBreath, uPar, uDolly;
+uniform float uOriginal, uSky, uEnv;
+uniform int uFogN;
+uniform vec3 uWaveCol;
+#if PORTAL
+#define ACC vec3(1.0,0.82,0.52)
+#else
+#define ACC uWaveCol
+#endif
+out vec4 o;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }
+vec2 coverFit(vec2 a, float sa){
+  if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
+  return a;
+}
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; float sa = uRes.x/uRes.y;
+  if (uOriginal > 0.5){ o = vec4(texture(uArt, coverFit(uv, sa)).rgb, 1.0); return; }   // ORIGINAL reference
+  vec2 p = uv - 0.5; p.x *= sa; float d = length(p);
+  float sx = (d - uShock.x)/0.06;                                   // portable: no pow() of a negative base
+  float ring = exp(-sx*sx) * uShock.y;
+  vec2 dir = d > 1e-4 ? p/d : vec2(0.0);
+#if PORTAL
+  vec2 q = uv - dir * ring * vec2(1.0/sa, 1.0);
+#else
+  vec2 q = uv;
+#endif
+  vec2 pc = vec2(uPortal.x, 1.0 - uPortal.y);
+  // camera: zoom, dolly toward the portal, conservative depth parallax (white = near moves more)
+  vec2 a = coverFit((q - 0.5)/uZoom + 0.5, sa);
+  float dep = texture(uDepth, a).r;
+  a = pc + (a - pc) / (1.0 + uDolly*(0.25 + dep));
+  a += uCam * (dep - 0.4) * uPar;
+  float crack = 0.0;
+  if (uMat > 0.5){
+    vec2 g = a*vec2(9.0,5.0); vec2 c = floor(g); vec2 f = fract(g);
+    a += (vec2(hash(c+1.3), hash(c+7.1)) - 0.5) * uDistort * 0.045;
+    float e = min(min(f.x,1.0-f.x), min(f.y,1.0-f.y));
+    crack = (1.0 - smoothstep(0.0, 0.025, e)) * (0.1 + uDistort*0.8);
+  }
+  // region masks (per-artwork scene parameters) - all smoothstep edges in ascending order
+  vec2 dv = (a - pc) * vec2(uArtAspect, 1.0); float rr = length(dv) / uPortal.z;
+  float hz = 1.0 - uScene.x;
+  float floorM = 1.0 - smoothstep(hz - 0.06, hz + 0.01, a.y);
+  float skyM = (1.0 - floorM) * smoothstep(0.95, 1.3, rr) * (1.0 - smoothstep(0.22, 0.55, dep)) * smoothstep(0.35, 0.7, a.y);
+  // flow map: sky drifts, floor reflections ripple (two phase-offset samples, cross-faded: nothing stretches)
+  vec2 nf = textureLod(uNoise, a*vec2(0.18, 0.12) + vec2(uFogT*0.05, uFogT*0.02), 1.0).rg - 0.5;
+  vec2 flow = (skyM * (vec2(0.55, 0.10) + nf*1.4) * 0.03 + floorM * vec2(nf.x*1.2, nf.y*0.3) * 0.012) * uSky;
+  vec2 av = a;
+  av.x += floorM * sin(a.y*230.0 - uFogT*45.0 + nf.x*6.0) * 0.0016 * uSky;   // reflection shimmer
+  // living vortex: bounded twist of the original portal image
+  float inP = 1.0 - smoothstep(0.8, 1.0, rr);
+  float tw = uTwist * (1.0 - min(rr, 1.0)) * (1.0 - min(rr, 1.0)) * inP * 0.7;
+  float cs = cos(tw), sn = sin(tw);
+  vec2 dvr = vec2(cs*dv.x - sn*dv.y, sn*dv.x + cs*dv.y);
+  av = mix(av, pc + dvr / vec2(uArtAspect, 1.0), inP);
+  float ph0 = fract(uFlowT), ph1 = fract(uFlowT + 0.5), fw = abs(1.0 - 2.0*ph0);
+  vec3 col = mix(texture(uArt, av - flow*ph0).rgb, texture(uArt, av - flow*ph1).rgb, fw);
+#if PORTAL
+  if (uDistort > 0.01){
+    float ca = uDistort*0.003;
+    col.r = texture(uArt, av + vec2(ca, 0.0)).r; col.b = texture(uArt, av - vec2(ca, 0.0)).b;
+  }
+#endif
+  // IDENTITY GRADE: at rest uLight = uSat = 1 -> the artwork exactly as painted
+  float l = dot(col, vec3(0.299,0.587,0.114));
+  col = mix(vec3(l), col, uSat) * uLight;
+  float glowP = exp(-dot(dv, dv)/(uPortal.z*uPortal.z*2.5));
+  if (uEnv > 0.5){
+    col += col * smoothstep(0.45, 0.85, l) * floorM * 0.25 * (uBreath - 0.3);          // floor gold breathes with the bass
+    vec2 rc = vec2(uScene.y, 1.0 - uScene.z);
+#if PORTAL
+    float e = length((a - rc) * vec2(uArtAspect*0.55, 2.4)); float wm = floorM;
+#else
+    float e = length((uv - 0.5) * vec2(sa, 1.0)) * 1.1; float wm = 0.5;   // universal: waves of light across the screen
+#endif
+    for (int k = 0; k < 4; k++){                                                          // golden waves: one per detected kick
+      float rq = (e - uRingR[k])/0.03;
+      col += ACC * exp(-rq*rq) * uRingA[k] * wm * (0.3 + l);
+    }
+    col *= 1.0 + 0.05*uPulse;                                                              // gentle full-screen pulse (<= 5 %)
+    vec2 sd = (a - vec2(uSun.x, 1.0 - uSun.y)) * vec2(uArtAspect, 1.0);
+    if (a.y > 0.4 && dot(sd, sd) < 1.3){                                                   // sun shafts shimmer
+      float rays = texture(uNoise, vec2(atan(sd.y, sd.x)*0.31831, uFogT*0.35)).r;
+      float sunM = smoothstep(0.4, 0.85, l) * (1.0 - smoothstep(0.0, 1.1, length(sd)));
+      col *= 1.0 + sunM * (rays - 0.45) * 0.9 * uSky;
+    }
+    col += ACC * uCore * glowP * 0.22;
+  }
+  // vortex light: rotating log-spiral bands + a low-frequency smoke tunnel flowing inward
+  if (uVortex > 0.001 && rr < 1.15){
+    float ang = atan(dv.y, dv.x);
+    float spiral = sin(ang*3.0 + log(rr + 0.03)*6.0 - uSwirl);
+    float bands = smoothstep(0.5, 1.0, spiral);
+    float tun = textureLod(uNoise, vec2(ang*0.159155, 0.25/(rr + 0.12) + uInflowT*0.35), 2.0).r;
+    float m = (1.0 - smoothstep(0.55, 1.05, rr)) * smoothstep(0.02, 0.3, rr);
+    float vort = (bands*0.5 + smoothstep(0.45, 0.8, tun)*0.9) * m * (uVortex + 0.35*uPulse);
+    col += mix(vec3(0.55,0.5,0.7), vec3(1.0,0.78,0.42), tun) * vort * 0.2;
+  }
+  col += ACC * ring * 2.4;
+  col += vec3(0.85,0.8,0.7) * crack * uLight;
+  // atmosphere: travels between the pillars and across the floor; the portal stays clear.
+  // It scatters the scene's OWN light (blurred local artwork colour) instead of covering it with grey.
+  vec2 ps = uv * vec2(sa, 1.0);
+  float clearP = smoothstep(1.05, 1.6, rr);
+  float lowM = 1.0 - smoothstep(hz + 0.05, hz + 0.28, a.y);
+  float nearFade = mix(0.45, 1.0, smoothstep(hz - 0.5, hz - 0.12, a.y));
+  vec3 fogCol = textureLod(uArt, a, 6.0).rgb * 1.5 + ACC * glowP * 0.25 * (uCore + uVortex);
+  for (int i = 0; i < 3; i++){
+    if (i >= uFogN) break;
+    float fi = float(i);
+    float lz = 0.3 + 0.2*fi;
+    vec2 fu = ps*(0.11 + 0.05*fi) + uCam*(0.006 + 0.01*fi) + vec2(uFogT*(0.5 + 0.45*fi), -uFogT*0.08*(1.0 + fi)) + fi*0.37;
+    float w = textureLod(uNoise, fu*0.6 + vec2(0.0, uFogT*0.15), 2.0).r;
+    float f = textureLod(uNoise, fu + vec2(w, w*0.7)*0.35, 1.5).g;
+    f = smoothstep(0.45, 0.75, f);
+    float occ = smoothstep(-0.05, 0.15, lz - dep);
+    float dens = f * lowM * nearFade * clearP * occ * uFogAmt * (0.8 + 0.4*uBreath);
+    col = col * (1.0 - dens*0.18) + fogCol * dens * 0.22;
+  }
+  col *= mix(0.82, 1.0, 1.0 - smoothstep(0.5, 1.2, d));            // light vignette only
+  o = vec4(col, 1.0);
+}`;
+const PROF = `float prof(float x){ return x <= 0.0 ? 0.0 : (1.0-exp(-5.0*x))*exp(-0.18*x); }`;
+const VS_SH = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed; layout(location=2) in float aSize;
+uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uTravel, uOrbit, uInflow, uPortalR, uKick;
+uniform vec3 uCamPos, uPortal; uniform vec2 uShake;
+out vec2 vLc; out float vDepth; out vec4 vSeed; out vec2 vTilt; out float vHit; out float vGlow; out vec2 vToL;
+${PROF}
+void main(){
+  vec2 corner = vec2(float(gl_VertexID & 1), float((gl_VertexID>>1) & 1))*2.0 - 1.0;
+  int fam = gl_InstanceID % 4;
+  vec3 s = aSeed.xyz; float t = uTime, sz = aSize, spinK = 1.0;
+  vec3 p;
+  if (fam == 0){                 // heavy architectural fragments: slow approach, recycled far away
+    float z = 3.0 + mod(aHome.z - 3.0 - uTravel*0.16*(0.6 + 0.4*s.x), 12.0);
+    p = vec3(aHome.xy / aHome.z * z, z);
+    p.x += sin(t*0.05 + s.y*6.283)*0.15; p.y += sin(t*0.04 + s.z*6.283)*0.1;
+    sz *= 1.6 * (1.0 - smoothstep(12.5, 15.0, z)); spinK = 0.25;
+  } else if (fam == 1){          // orbital trajectories around the portal
+    float r = uPortalR*(1.15 + 1.6*s.x);
+    float ang = s.y*6.283 + uOrbit*(1.3/(0.6 + s.x));
+    p = uPortal + vec3(cos(ang)*r, sin(ang)*r*0.62, sin(ang)*r*0.45 - 0.5);
+    sz *= 0.8;
+  } else if (fam == 2){          // diagonal travellers, wrapped in a box (shrink at the faces: no popping)
+    vec3 dir = normalize(vec3(s.x > 0.5 ? 1.0 : -1.0, -0.35 + 0.2*s.y, -0.55));
+    vec3 lo = vec3(-11.0, -6.5, 2.5), hi = vec3(11.0, 6.5, 15.0);
+    p = lo + mod(aHome + dir*uTravel*(0.45 + 0.5*s.z) - lo, hi - lo);
+    vec3 e = min(p - lo, hi - p);
+    sz *= 0.8 * smoothstep(0.0, 1.5, min(min(e.x, e.y), e.z));
+  } else {                       // inflow: drawn into the vortex, shrinking as they enter
+    float u = fract(s.z + uInflow*(0.35 + 0.3*s.x));
+    float r = uPortalR*mix(3.2, 0.05, pow(max(u, 1e-4), 0.8));
+    float ang = s.y*6.283 + u*7.0;
+    p = uPortal + vec3(cos(ang)*r, sin(ang)*r*0.7, -3.5*(1.0 - u) + 0.8*u);
+    sz *= 0.6 * smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.7, 1.0, u));
+  }
+  float c = uConv*(0.6 + 0.4*s.x);                          // accumulation: pulled toward the portal
+  p = mix(p, uPortal + (p - uPortal)*0.4, c*0.85);
+  p += normalize(p - uPortal + 1e-3) * uKick * (0.05 + 0.08*s.y);    // bass kick: rocks are pushed by the pressure wave
+  p.y += uKick * 0.05 * (s.z - 0.3);
+  float pr = prof(uDropDt - aSeed.z*0.18);
+  vec3 dir = normalize(p - uPortal + (aSeed.xyz - 0.5)*0.8 + vec3(0.0, 0.0, -0.5));
+  p += dir * pr * (2.5 + aSeed.y*3.5) * uExpl;
+  p.y += uGrav * (0.6 + aSeed.w*0.8);
+  vec3 v = p - uCamPos; float z = max(v.z, 0.6);
+  float ang2 = aSeed.x*6.283 + uTravel*spinK*(0.12 + 0.25*aSeed.y) + t*0.05 + pr*aSeed.z*7.0;
+  mat2 R = mat2(cos(ang2), -sin(ang2), sin(ang2), cos(ang2));
+  vec2 sp = (v.xy + R*(corner*sz*smoothstep(1.0, 2.2, z))) / (z*uTan);   // shards never fill the lens
+  sp.x /= uAspect;
+  sp += uShake;
+  gl_Position = vec4(sp, clamp((z-1.0)/16.0, 0.0, 1.0)*2.0-1.0, 1.0);
+  vec3 dp = p - uPortal;
+  vLc = corner; vDepth = z; vSeed = aSeed; vTilt = vec2(sin(ang2*0.7 + t*0.3), cos(ang2*0.5))*0.5; vHit = pr;
+  vGlow = exp(-dot(dp, dp)/(uPortalR*uPortalR*6.0));
+  vToL = transpose(R) * normalize(-dp.xy + vec2(0.0, 0.6) + 1e-4);    // key light direction in the shard's own frame
+}`;
+const FS_SH = `#version 300 es
+precision highp float;
+in vec2 vLc; in float vDepth; in vec4 vSeed; in vec2 vTilt; in float vHit; in float vGlow; in vec2 vToL;
+uniform sampler2D uArt, uNoise;
+uniform float uLight, uCore, uVortex; out vec4 o;
+void main(){
+  // convex silhouette from 5 half-planes; remember which face is nearest (for the bevel normal)
+  float m = 1.0; vec2 en = vec2(0.0);
+  for (int k = 0; k < 5; k++){
+    float a = vSeed[k%4]*6.283 + float(k)*1.2566;
+    float r = 0.55 + 0.4*fract(vSeed[(k+1)%4]*7.13 + float(k)*0.37);
+    vec2 n = vec2(cos(a), sin(a));
+    float dd = r - dot(vLc, n);
+    if (dd < m){ m = dd; en = n; }
+  }
+  if (m < 0.0) discard;
+  // stone surface: albedo is sampled from the artwork's own rock (sides and floor of the scene)
+  vec2 org;
+  if (vSeed.w < 0.4) org = vec2(0.03 + 0.2*vSeed.x, 0.2 + 0.6*vSeed.y);
+  else if (vSeed.w < 0.8) org = vec2(0.77 + 0.2*vSeed.x, 0.2 + 0.6*vSeed.y);
+  else org = vec2(0.1 + 0.8*vSeed.x, 0.05 + 0.2*vSeed.y);
+  float ra = vSeed.z*6.283; mat2 RA = mat2(cos(ra), -sin(ra), sin(ra), cos(ra));
+  vec3 alb = texture(uArt, org + RA*vLc*0.045).rgb;
+  float al = dot(alb, vec3(0.299,0.587,0.114));
+  alb = mix(vec3(al), alb, 0.65) * 0.7 + 0.015;                 // tame the highlights baked into the painting
+  // facets + bevel: edges tilt toward their face normal, plus fine grain from noise
+  float bev = 1.0 - smoothstep(0.0, 0.16, m);
+  vec2 grain = textureLod(uNoise, vLc*0.3 + vSeed.xy*7.0, 0.0).rg - 0.5;
+  vec3 N = normalize(vec3(en*bev*1.3 + grain*0.7 + vTilt, 1.0));
+  vec3 L = normalize(vec3(vToL, 0.9));
+  float diff = max(dot(N, L), 0.0);
+  float spec = pow(max(dot(reflect(-L, N), vec3(0.0,0.0,1.0)), 0.0), 20.0);
+  vec3 key = vec3(1.0, 0.84, 0.62) * (0.5 + 0.5*uCore + 0.6*vGlow*uVortex) * uLight;
+  vec3 haze = textureLod(uArt, vec2(0.5), 12.0).rgb;             // the scene's average colour = its ambient light
+  vec3 amb = (haze*0.9 + 0.06) * uLight;
+  vec3 col = alb * (amb + key*diff*1.4) + key*spec*0.1*(0.3 + al);
+  col *= 1.0 - 0.45*bev*(1.0 - diff);                           // edges turned away from the light fall into shadow
+  col += vec3(1.0, 0.6, 0.28) * vHit * bev * diff * 0.12;       // brief heat on the impact faces only
+  col = mix(col, haze*uLight*0.8, smoothstep(4.0, 15.0, vDepth)*0.7);   // aerial perspective
+  o = vec4(col, 1.0);
+}`;
+const VS_DU = `#version 300 es
+precision highp float;
+layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed;
+uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uPointScale, uHigh, uTrans, uEnergy;
+uniform float uTravel, uOrbit, uInflow, uBurst, uPortalR, uVortex, uKick, uPortalOn;
+uniform vec3 uCamPos, uPortal; uniform vec2 uShake;
+out float vA; out float vWarm;
+${PROF}
+void main(){
+  int fam = gl_VertexID % 4;
+  vec3 s = aSeed.xyz; float t = uTime, vis = 1.0;
+  vec3 p;
+  if (fam <= 1 || uPortalOn < 0.5){   // fast, light dust streams: wind + forward travel, recycled in a box
+    vec3 wind = normalize(vec3(0.55, -0.12, -1.0));
+    vec3 lo = vec3(-14.0, -8.0, 1.0), hi = vec3(14.0, 8.0, 16.5);
+    p = lo + mod(aHome + wind*uTravel*(1.4 + 2.2*s.x) - lo, hi - lo);
+    p.x += sin(p.z*0.45 + s.y*6.283)*0.6; p.y += cos(p.z*0.3 + s.z*6.283)*0.35;
+    vec3 e = min(p - lo, hi - p); vis = smoothstep(0.0, 1.2, min(min(e.x, e.y), e.z));
+  } else if (fam == 2){          // spiralling into the vortex
+    float u = fract(s.z + uInflow*(0.5 + 0.5*s.x));
+    float r = uPortalR*mix(3.6, 0.03, pow(max(u, 1e-4), 0.7));
+    float ang = s.y*6.283 + u*9.0;
+    p = uPortal + vec3(cos(ang)*r, sin(ang)*r*0.7, -4.0*(1.0 - u) + 0.6*u);
+    vis = smoothstep(0.0, 0.1, u) * (1.0 - smoothstep(0.85, 1.0, u));
+  } else {                       // slow orbital haze around the portal
+    float r = uPortalR*(1.0 + 2.4*s.x);
+    float ang = s.y*6.283 + uOrbit*(1.0/(0.5 + s.x));
+    p = uPortal + vec3(cos(ang)*r, sin(ang)*r*0.55 + (s.z - 0.5)*1.2, sin(ang)*r*0.5);
+  }
+  if (aSeed.w > 0.82 && uBurst < 3.0){                    // micro-event: dust burst out of the portal
+    vec3 bd = normalize(aSeed.xyz - 0.5 + vec3(0.0, 0.0, -0.6));
+    float w = smoothstep(0.0, 0.08, uBurst) * (1.0 - smoothstep(1.8, 3.0, uBurst));
+    p = mix(p, uPortal + bd*uBurst*(2.0 + 3.0*s.x), w);
+    vis = max(vis*(1.0 - w), w*(1.0 - uBurst/3.0));
+  }
+  p += normalize(p - uPortal + 1e-3) * uKick * 0.2 * s.x;
+  float c = uConv*(0.5 + 0.5*s.x);
+  p = mix(p, uPortal + (p - uPortal)*0.15, c*0.8);
+  float pr = prof(uDropDt - aSeed.z*0.1);
+  vec3 dir = normalize(p - uPortal + (aSeed.xyz - 0.5));
+  p += dir * pr * (4.0 + aSeed.w*6.0) * uExpl;
+  p.y += uGrav * (1.0 + aSeed.w);
+  vec3 v = p - uCamPos; float z = max(v.z, 0.5);
+  vec2 sp = v.xy/(z*uTan); sp.x /= uAspect; sp += uShake;
+  gl_Position = vec4(sp, clamp((z-1.0)/16.0, 0.0, 1.0)*2.0-1.0, 1.0);
+  gl_PointSize = clamp(uPointScale*(0.5 + aSeed.w)/z, 1.0, 4.0);
+  float fog = (1.0 - smoothstep(4.0, 16.0, z)) * smoothstep(1.2, 3.2, z);   // no blobs on the lens
+  vec3 dp = p - uPortal;
+  float glow = exp(-dot(dp, dp)/(uPortalR*uPortalR*5.0));
+  vA = min(0.45, 0.08 + 0.22*uHigh*aSeed.x + 0.3*uTrans*step(0.75, aSeed.y) + 0.5*pr + 0.3*c + 0.1*uEnergy + 0.25*glow*uVortex) * fog * vis;
+  vWarm = aSeed.z;
+}`;
+const FS_DU = `#version 300 es
+precision highp float;
+in float vA; in float vWarm; uniform float uLight; uniform vec3 uWarm; out vec4 o;
+void main(){
+  vec2 q = gl_PointCoord*2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard;
+  float a = (1.0 - r); a *= a;
+  vec3 col = mix(vec3(0.82,0.82,0.88), uWarm, step(0.35, vWarm));
+  o = vec4(col * a * vA * (0.55 + 0.45*uLight), 1.0);
+}`;
+
+function compile(gl, type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader: ' + gl.getShaderInfoLog(s));
+  return s;
+}
+function program(gl, vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl, gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link: ' + gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const name = gl.getActiveUniform(p, i).name; u[name] = gl.getUniformLocation(p, name); }
+  return { p, u };
+}
+let seedData = null;                              // geometry is generated once and survives context loss
+function makeSeeds(){
+  const sh = new Float32Array(MAX_SHARDS * 8), du = new Float32Array(MAX_DUST * 7), tn = 0.55, asp = 16/9;
+  for (let i = 0; i < MAX_SHARDS; i++){
+    const z = rand(4, 14), o = i*8;
+    let nx, ny; do { nx = rand(-1, 1); ny = rand(-1, 1); } while (Math.hypot(nx*1.6, ny) < 0.55);   // keep the central void clear
+    sh[o] = nx*z*tn*asp*1.05; sh[o+1] = ny*z*tn*1.05; sh[o+2] = z;
+    sh[o+3] = Math.random(); sh[o+4] = Math.random(); sh[o+5] = Math.random(); sh[o+6] = Math.random();
+    sh[o+7] = rand(0.10, 0.30) * (0.7 + z/20);
+  }
+  for (let i = 0; i < MAX_DUST; i++){
+    const o = i*7;
+    du[o] = rand(-14, 14); du[o+1] = rand(-8, 8); du[o+2] = rand(1, 16.5);
+    du[o+3] = Math.random(); du[o+4] = Math.random(); du[o+5] = Math.random(); du[o+6] = Math.random();
+  }
+  seedData = { sh, du };
+}
+function noiseTexData(){
+  const N = 256, raw = new Float32Array(N*N*2), out = new Uint8Array(N*N*4);
+  for (let i = 0; i < raw.length; i++) raw[i] = Math.random();
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++){           // cheap blur -> smooth noise
+    for (let c = 0; c < 2; c++){
+      let s = 0; for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++)
+        s += raw[(((y+dy+N)%N)*N + ((x+dx+N)%N))*2 + c];
+      out[(y*N+x)*4 + c] = Math.round(clamp((s/25 - 0.5)*3 + 0.5, 0, 1) * 255);
+    }
+    out[(y*N+x)*4+3] = 255;
+  }
+  return out;
+}
+/* approximate depth when no depth map is imported: far portal, near floor and sides */
+function syntheticDepth(){
+  const W = 160, H = 90, c = document.createElement('canvas'); c.width = W; c.height = H; const g = c.getContext('2d');
+  const [px, py, pr, hz] = SCENE;
+  g.fillStyle = 'rgb(70,70,70)'; g.fillRect(0, 0, W, H);
+  const side = g.createLinearGradient(0, 0, W, 0);
+  side.addColorStop(0, 'rgb(175,175,175)'); side.addColorStop(0.2, 'rgb(90,90,90)'); side.addColorStop(0.8, 'rgb(90,90,90)'); side.addColorStop(1, 'rgb(175,175,175)');
+  g.fillStyle = side; g.fillRect(0, 0, W, H*hz);
+  g.fillStyle = 'rgb(40,40,40)'; g.beginPath(); g.arc(px*W, py*H, pr*H, 0, 6.2832); g.fill();
+  const fl = g.createLinearGradient(0, H*hz, 0, H); fl.addColorStop(0, 'rgb(95,95,95)'); fl.addColorStop(1, 'rgb(240,240,240)');
+  g.fillStyle = fl; g.fillRect(0, H*hz, W, H*(1-hz));
+  const c2 = document.createElement('canvas'); c2.width = W; c2.height = H; const g2 = c2.getContext('2d');
+  g2.filter = 'blur(4px)'; g2.drawImage(c, 0, 0);
+  return c2;
+}
+function texFrom(gl, srcObj, mips){
+  const t = gl.createTexture(); RES.tex++; gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, srcObj);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  if (mips) gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+let noiseBytes = null;
+function initGL(){
+  const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:true, powerPreference:'high-performance', preserveDrawingBuffer:false });
+  if (!gl) throw new Error('WebGL2 not available');
+  if (!seedData) makeSeeds();
+  if (!noiseBytes) noiseBytes = noiseTexData();
+  const bgU = program(gl, VS_BG, FS_BG.replace('precision highp float;', 'precision highp float;\n#define PORTAL 0')), bgP = program(gl, VS_BG, FS_BG.replace('precision highp float;', 'precision highp float;\n#define PORTAL 1')), shd = program(gl, VS_SH, FS_SH), dus = program(gl, VS_DU, FS_DU);
+  const vaoBG = gl.createVertexArray();
+  const vaoSh = gl.createVertexArray(); gl.bindVertexArray(vaoSh);
+  const bSh = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bSh); gl.bufferData(gl.ARRAY_BUFFER, seedData.sh, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);  gl.vertexAttribDivisor(0, 1);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 12); gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 1, gl.FLOAT, false, 32, 28); gl.vertexAttribDivisor(2, 1);
+  const vaoDu = gl.createVertexArray(); gl.bindVertexArray(vaoDu);
+  const bDu = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bDu); gl.bufferData(gl.ARRAY_BUFFER, seedData.du, gl.STATIC_DRAW);
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 28, 0);
+  gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 28, 12);
+  gl.bindVertexArray(null);
+  const tNoise = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tNoise);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noiseBytes); gl.generateMipmap(gl.TEXTURE_2D);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+  RES.tex = 0;
+  G = { gl, bgU, bgP, shd, dus, vaoBG, vaoSh, vaoDu, tNoise, tArt:null, tDepth:null, artAspect:16/9, lose: gl.getExtension('WEBGL_lose_context') };
+  glOK = true; glErrRun = 0; sizeCanvas(true); setSceneTextures();
+}
+function sizeCanvas(force){
+  const r = stage.getBoundingClientRect(), dpr = devicePixelRatio || 1, s = TIERS[tier].scale;
+  const w = Math.max(16, Math.round(r.width * dpr * s)), h = Math.max(9, Math.round(r.height * dpr * s));
+  if (force || cv.width !== w || cv.height !== h){ cv.width = w; cv.height = h; }
+}
+function render(now){
+  const gl = G.gl, W = cv.width, H = cv.height, t = now/1000, asp = W/H, tn = 0.55;
+  const T = TIERS[tier], nS = T.shards, nD = T.dust;
+  const dS = Math.round(D.desync * 8), dD = Math.round(D.desync * 15);       // temporal desync per layer (frames)
+  const rB = readRing(0), rS = readRing(dS), rD = readRing(dD);
+  const camOn = LAY.camera, cam = camOn ? [D.cam[0], D.cam[1], D.cam[2]] : [0, 0, 0];
+  const shk = camOn ? D.shake : [0, 0];
+  const zoom = 1.0 + ((camOn || LAY.parallax) ? 0.04 : 0) + (camOn ? 0.03*D.conv : 0);
+  const env = LAY.env, vortex = (LAY.vortex && SCN.portal) ? D.vortex : 0;
+  // portal in world space (matches the background mapping; depth 13)
+  const zP = 13, sc = SCENE;
+  const portal = [(sc[0]-0.5)*2*zoom*zP*tn*asp, (0.5-sc[1])*2*zoom*zP*tn, zP], portalR = sc[2]*2*zoom*zP*tn;
+  const burst = (now - D.burstT)/1000;
+  const kick = F.kPulse * F.kStr * (0.4 + 0.6*F.bassN);
+  gl.viewport(0, 0, W, H);
+  // 1) background world: artwork + parallax + flow + vortex + fog + light
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  const BG = SCN.portal ? G.bgP : G.bgU; gl.useProgram(BG.p); gl.bindVertexArray(G.vaoBG); const b = BG.u;
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tArt); gl.uniform1i(b.uArt, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tNoise); gl.uniform1i(b.uNoise, 1);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, G.tDepth); gl.uniform1i(b.uDepth, 2);
+  gl.uniform2f(b.uRes, W, H); gl.uniform2f(b.uCam, cam[0] + shk[0]*30, cam[1] + shk[1]*30);
+  gl.uniform3f(b.uShock, D.shock[0], D.shock[1], 0);
+  gl.uniform3f(b.uPortal, sc[0], sc[1], sc[2]); gl.uniform4f(b.uScene, sc[3], sc[4], sc[5], 0); gl.uniform2f(b.uSun, sc[6], sc[7]);
+  const rR = [0,0,0,0], rA = [0,0,0,0];
+  D.rings.forEach((r, i) => { const age = (now - r.t)/1000, life = r.amp > 0.6 ? 2.2 : 1.5;
+    if (age < life){ rR[i] = age*(r.amp > 0.6 ? 0.36 : 0.45); rA[i] = env ? r.amp*(1 - age/life) : 0; } });
+  gl.uniform4f(b.uRingR, rR[0], rR[1], rR[2], rR[3]); gl.uniform4f(b.uRingA, rA[0], rA[1], rA[2], rA[3]);
+  gl.uniform1f(b.uPulse, env ? D.pulse : 0);
+  gl.uniform1f(b.uTime, t); gl.uniform1f(b.uLight, env ? D.light : 1); gl.uniform1f(b.uSat, env ? D.sat : 1); gl.uniform1f(b.uCore, env ? D.core : 0);
+  gl.uniform1f(b.uOriginal, LAY.original ? 1 : 0); gl.uniform1f(b.uSky, (LAY.sky && SCN.portal) ? 1 : 0); gl.uniform1f(b.uEnv, env ? 1 : 0);
+  gl.uniform1f(b.uZoom, zoom); gl.uniform1f(b.uMat, 0);
+  gl.uniform1f(b.uDistort, (SCN.portal && D.dropDt >= 0 && D.dropDt < 2.5) ? (1 - D.dropDt/2.5) * Math.min(D.inten, 1.2) : 0.0);
+  gl.uniform1f(b.uArtAspect, G.artAspect);
+  gl.uniform1f(b.uFlowT, D.ph.flow); gl.uniform1f(b.uFogT, D.ph.fog); gl.uniform1f(b.uSwirl, D.ph.sw); gl.uniform1f(b.uInflowT, D.ph.inf);
+  gl.uniform1f(b.uTwist, (LAY.vortex && SCN.portal) ? D.twist : 0); gl.uniform1f(b.uVortex, vortex);
+  gl.uniform1f(b.uFogAmt, 0.7 + 0.3*D.conv); gl.uniform1f(b.uBreath, F.bassN); gl.uniform1f(b.uPar, (LAY.parallax && SCN.portal) ? 0.012 : 0); gl.uniform1f(b.uDolly, camOn ? 0.03*cam[2] : 0);
+  gl.uniform1i(b.uFogN, LAY.fog ? T.fog : 0); gl.uniform3f(b.uWaveCol, SCN.wave[0], SCN.wave[1], SCN.wave[2]);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (LAY.original){ gl.bindVertexArray(null); return; }
+  // 2) stone fragments sampled from the artwork (opaque, depth tested)
+  gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
+  if (SCN.portal && LAY.debris){
+  gl.useProgram(G.shd.p); gl.bindVertexArray(G.vaoSh); const u = G.shd.u;
+  gl.uniform1f(u.uTime, t); gl.uniform1f(u.uDropDt, rS.dropDt); gl.uniform1f(u.uGrav, rS.gy); gl.uniform1f(u.uConv, rS.conv);
+  gl.uniform1f(u.uExpl, D.expl); gl.uniform1f(u.uTan, tn); gl.uniform1f(u.uAspect, asp);
+  gl.uniform1f(u.uTravel, rS.tr); gl.uniform1f(u.uOrbit, rS.orb); gl.uniform1f(u.uInflow, rS.inf); gl.uniform1f(u.uKick, kick);
+  gl.uniform3f(u.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(u.uPortalR, portalR);
+  gl.uniform3f(u.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(u.uShake, shk[0], shk[1]);
+  gl.uniform1f(u.uLight, env ? D.light : 1); gl.uniform1f(u.uCore, env ? D.core : 0); gl.uniform1f(u.uVortex, vortex);
+  gl.uniform1i(u.uArt, 0); gl.uniform1i(u.uNoise, 1);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nS);
+  }
+  if (LAY.debris){
+  // 3) dust (additive, depth-read only)
+  gl.depthMask(false); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(G.dus.p); gl.bindVertexArray(G.vaoDu); const v = G.dus.u;
+  gl.uniform1f(v.uTime, t); gl.uniform1f(v.uDropDt, rD.dropDt); gl.uniform1f(v.uGrav, rD.gy); gl.uniform1f(v.uConv, rD.conv);
+  gl.uniform1f(v.uExpl, D.expl); gl.uniform1f(v.uTan, tn); gl.uniform1f(v.uAspect, asp);
+  gl.uniform1f(v.uTravel, rD.tr); gl.uniform1f(v.uOrbit, rD.orb); gl.uniform1f(v.uInflow, rD.inf); gl.uniform1f(v.uBurst, burst); gl.uniform1f(v.uKick, kick);
+  gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : 0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
+  gl.uniform1f(v.uPointScale, 11 * H / 810); gl.uniform1f(v.uHigh, rD.high); gl.uniform1f(v.uTrans, rD.trans); gl.uniform1f(v.uEnergy, rD.energy);
+  gl.uniform1f(v.uLight, env ? D.light : 1); gl.uniform3f(v.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(v.uShake, shk[0], shk[1]);
+  gl.drawArrays(gl.POINTS, 0, nD);
+  }
+  gl.depthMask(true); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+}
+
+
+
+/* ================= SCENE (M1: universal by default; Gravity Collapse preset optional per song) ================= */
+const UNIVERSAL_SCENE = [0.5, 0.5, 0.28, 1.0, 0.5, 0.5, 0.5, -1.0];
+const SCN = { portal:false, name:'Universal', wave:[0.92, 0.9, 0.86] };
+/* accent = average colour of the artwork's brightest 10 % (a monochrome artwork stays monochrome); gold only for the brand preset */
+function accentOf(img){
+  try {
+    if (!img) return [0.92, 0.9, 0.86];
+    const c = document.createElement('canvas'); c.width = 64; c.height = 36; const g = c.getContext('2d'); g.drawImage(img, 0, 0, 64, 36);
+    const d = g.getImageData(0, 0, 64, 36).data, px = [];
+    for (let i = 0; i < d.length; i += 4) px.push([0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2], d[i], d[i+1], d[i+2]]);
+    px.sort((a, b) => b[0] - a[0]); const top = px.slice(0, Math.max(1, px.length/10 | 0));
+    let r = 0, gg = 0, b = 0; top.forEach(p => { r += p[1]; gg += p[2]; b += p[3]; });
+    const m = Math.max(r, gg, b, 1); return [r/m, gg/m, b/m];
+  } catch(e){ return [0.92, 0.9, 0.86]; }
+}
+let fallbackArtURL = null;
+function fallbackCanvas(){
+  const c = document.createElement('canvas'); c.width = 256; c.height = 144; const g = c.getContext('2d');
+  const gr = g.createRadialGradient(128, 60, 5, 128, 72, 160); gr.addColorStop(0, '#3a2c18'); gr.addColorStop(0.5, '#120f0c'); gr.addColorStop(1, '#030304');
+  g.fillStyle = gr; g.fillRect(0, 0, 256, 144); return c;
+}
+function applyScene(song, img){
+  artImg = img || null; depthImg = null;
+  const preset = song && song.scene === 'gravity';
+  SCN.portal = !!preset; SCN.name = preset ? 'Gravity Collapse (preset)' : 'Universal';
+  SCN.wave = preset ? [1.0, 0.82, 0.52] : accentOf(img);
+  SCENE = preset ? parseScene(song.sceneParams || '') : UNIVERSAL_SCENE.slice();
+  if (G && glOK){ try { setSceneTextures(); } catch(e){ log('scene textures failed: ' + e.message); useFallback(true, 'texture upload failed'); } }
+}
+function setSceneTextures(){
+  const gl = G.gl;
+  if (G.tArt){ gl.deleteTexture(G.tArt); RES.tex--; } if (G.tDepth){ gl.deleteTexture(G.tDepth); RES.tex--; }
+  G.tArt = texFrom(gl, artImg || fallbackCanvas(), true);
+  G.tDepth = texFrom(gl, depthImg || syntheticDepth());
+  G.artAspect = artImg ? artImg.naturalWidth / artImg.naturalHeight : 16/9;
+}
+
+/* ================= STORAGE: IndexedDB (records) + OPFS (media files) ================= */
+const SCHEMA = 1;
+const DB = { db:null };
+function idbOpen(){
+  return new Promise((res, rej) => {
+    const r = indexedDB.open('desync-studio', SCHEMA);
+    r.onupgradeneeded = e => migrate(r.result, e.oldVersion);
+    r.onsuccess = () => { DB.db = r.result; DB.db.onversionchange = () => { DB.db.close(); setMsg('A newer version was opened in another tab. Reload this page.'); }; res(); };
+    r.onerror = () => rej(r.error); r.onblocked = () => setMsg('Close other DESYNC tabs to finish the update.');
+  });
+}
+function migrate(db, oldV){
+  // Every schema change adds a step here; data is never dropped on update.
+  if (oldV < 1){
+    db.createObjectStore('songs', { keyPath:'id' }); db.createObjectStore('artworks', { keyPath:'id' });
+    db.createObjectStore('scenes', { keyPath:'key' }); db.createObjectStore('trackMaps', { keyPath:'key' });
+    db.createObjectStore('playlists', { keyPath:'id' }); db.createObjectStore('meta', { keyPath:'key' });
+    db.createObjectStore('blobs');                                         // fallback when OPFS is unavailable
+  }
+}
+function idb(store, mode, fn){
+  return new Promise((res, rej) => { const tx = DB.db.transaction(store, mode), s = tx.objectStore(store); let out;
+    const r = fn(s); if (r) r.onsuccess = () => { out = r.result; };
+    tx.oncomplete = () => res(out); tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error || new Error('aborted')); });
+}
+const dbGet = (s, k) => idb(s, 'readonly', o => o.get(k));
+const dbAll = s => idb(s, 'readonly', o => o.getAll());
+const dbPut = (s, v, k) => idb(s, 'readwrite', o => k === undefined ? o.put(v) : o.put(v, k));
+const dbDel = (s, k) => idb(s, 'readwrite', o => o.delete(k));
+const FS = { dir:null, mode:'opfs' };
+async function fsInit(){
+  try { const root = await navigator.storage.getDirectory(); FS.dir = await root.getDirectoryHandle('media', { create:true }); FS.mode = 'opfs'; }
+  catch(e){ FS.mode = 'idb'; log('OPFS unavailable -> IndexedDB blobs (' + e.name + ')'); }
+}
+async function fsWrite(name, file){
+  if (FS.mode === 'opfs'){ const h = await FS.dir.getFileHandle(name, { create:true }); const w = await h.createWritable(); await w.write(file); await w.close(); }
+  else await dbPut('blobs', file, name);
+}
+async function fsRead(name){
+  if (FS.mode === 'opfs'){ const h = await FS.dir.getFileHandle(name); return await h.getFile(); }
+  const b = await dbGet('blobs', name); if (!b) throw new Error('missing file'); return b;
+}
+async function fsExists(name){ try { await fsRead(name); return true; } catch(e){ return false; } }
+async function fsRemove(name){ try { if (FS.mode === 'opfs') await FS.dir.removeEntry(name); else await dbDel('blobs', name); } catch(e){} }
+async function storageInfo(){
+  let est = { usage:0, quota:0 }, persisted = false;
+  try { est = await navigator.storage.estimate(); } catch(e){}
+  try { persisted = await navigator.storage.persisted(); } catch(e){}
+  return { usage:est.usage||0, quota:est.quota||0, persisted };
+}
+
+/* ================= LIBRARY ================= */
+const LIB = { songs:[], arts:[], playlists:[], thumbs:new Map() };
+const normName = s => s.replace(/\.[^.]+$/, '').toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9Ͱ-ϿЀ-ӿ]+/g, '');
+async function sha256(buf){ const h = await crypto.subtle.digest('SHA-256', buf); return Array.from(new Uint8Array(h)).map(b => b.toString(16).padStart(2, '0')).join(''); }
+async function loadLibrary(){
+  LIB.songs = (await dbAll('songs')).sort((a, b) => a.title.localeCompare(b.title));
+  LIB.arts = await dbAll('artworks'); LIB.playlists = (await dbAll('playlists')).sort((a, b) => a.name.localeCompare(b.name));
+}
+const artById = id => LIB.arts.find(a => a.id === id) || (BENCH_MEDIA && BENCH_MEDIA.art.id === id ? BENCH_MEDIA.art : undefined);
+const songById = id => LIB.songs.find(s => s.id === id) || (BENCH_MEDIA ? BENCH_MEDIA.songs.find(s => s.id === id) : undefined);
+function probeDuration(file){
+  return new Promise(res => { const u = mkURL(file), a = new Audio(); let done = false;
+    const fin = d => { if (done) return; done = true; a.removeAttribute('src'); a.load(); freeURL(u); res(d); };
+    a.preload = 'metadata'; a.onloadedmetadata = () => fin(isFinite(a.duration) ? a.duration : 0); a.onerror = () => fin(-1);
+    later(() => fin(0), 8000); a.src = u; });
+}
+function loadImageFrom(blob){
+  return new Promise(res => { const u = mkURL(blob), im = new Image(); let done = false;
+    const fin = ok => { if (done) return; done = true; if (!ok){ freeURL(u); res(null); } else res({ im, u }); };
+    im.onload = () => fin(true); im.onerror = () => fin(false); later(() => fin(false), 10000); im.src = u; });
+}
+/* Tier-0 artwork analysis (M1): palette, brightness, colourfulness. Never blocks playback: failure = universal effects. */
+function analyseArtwork(im){
+  const c = document.createElement('canvas'); c.width = 64; c.height = 36; const g = c.getContext('2d');
+  g.drawImage(im, 0, 0, 64, 36); const d = g.getImageData(0, 0, 64, 36).data;
+  let r = 0, gg = 0, b = 0, ch = 0, n = d.length / 4;
+  for (let i = 0; i < d.length; i += 4){ r += d[i]; gg += d[i+1]; b += d[i+2]; ch += Math.max(d[i], d[i+1], d[i+2]) - Math.min(d[i], d[i+1], d[i+2]); }
+  const thumb = document.createElement('canvas'); thumb.width = 160; thumb.height = 90; thumb.getContext('2d').drawImage(im, 0, 0, 160, 90);
+  return { ok:true, avg:[r/n|0, gg/n|0, b/n|0], bright:(0.299*r + 0.587*gg + 0.114*b)/n/255, colour:ch/n/255, thumb: thumb.toDataURL('image/jpeg', 0.7) };
+}
+async function importFiles(files){
+  const out = $('impLog'); out.hidden = false; const lines = []; const say = t => { lines.push(t); out.textContent = lines.slice(-14).join('\n'); };
+  const info = await storageInfo(); let budget = info.quota ? info.quota * 0.9 - info.usage : Infinity;
+  const newArts = [];
+  for (const f of files){
+    const isAudio = /^audio\//.test(f.type) || /\.(mp3|wav|flac|m4a|aac|ogg|opus)$/i.test(f.name);
+    const isImg = /^image\//.test(f.type) || /\.(jpe?g|png|webp|avif)$/i.test(f.name);
+    if (!isAudio && !isImg){ say('skipped (not audio/image): ' + f.name); continue; }
+    if (f.size > budget){ say('STOPPED: not enough storage for ' + f.name); break; }
+    try {
+      const sha = await sha256(await f.arrayBuffer()), id16 = sha.slice(0, 16), ext = (f.name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+      if (isAudio){
+        const ex = LIB.songs.find(s => s.sha === sha);
+        if (ex){
+          if (await fsExists(ex.file)){ say('already in library: ' + f.name); continue; }
+          await fsWrite(ex.file, f); budget -= f.size; ex.duration = await probeDuration(f); ex.unplayable = ex.duration < 0; ex.size = f.size;
+          await dbPut('songs', ex); say('REPAIRED missing file (metadata, artwork and playlists kept): ' + f.name); continue;
+        }
+        const file = 's_' + id16 + ext; await fsWrite(file, f); budget -= f.size;
+        const dur = await probeDuration(f);
+        const song = { id:'s_' + id16, title:f.name.replace(/\.[^.]+$/, '').replace(/_/g, ' '), file, sha, size:f.size, duration:dur,
+          artworkIds:[], cues:'', scene:'auto', sceneParams:'', added:Date.now(), unplayable: dur < 0 };
+        await dbPut('songs', song); LIB.songs.push(song);
+        say((dur < 0 ? 'imported, BUT Chrome cannot decode it: ' : 'song: ') + f.name + (dur > 0 ? ' (' + fmt(dur) + ')' : ''));
+      } else {
+        const exA = LIB.arts.find(a => a.sha === sha);
+        if (exA){
+          if (await fsExists(exA.file)){ say('already in library: ' + f.name); continue; }
+          await fsWrite(exA.file, f); budget -= f.size;
+          const sc = await dbGet('scenes', sha + '|t0');
+          if (!sc || !sc.thumb){ const r = await loadImageFrom(f); if (r){ try { await dbPut('scenes', Object.assign({ key:sha + '|t0' }, analyseArtwork(r.im))); } catch(e){} freeURL(r.u); } LIB.thumbs.delete(exA.id); }
+          say('REPAIRED missing artwork file: ' + f.name); continue;
+        }
+        const file = 'a_' + id16 + ext; await fsWrite(file, f); budget -= f.size;
+        const art = { id:'a_' + id16, name:f.name, file, sha, w:0, h:0 };
+        const r = await loadImageFrom(f);
+        let scene = { key:sha + '|t0', ok:false };
+        if (r){ art.w = r.im.naturalWidth; art.h = r.im.naturalHeight; try { scene = Object.assign({ key:sha + '|t0' }, analyseArtwork(r.im)); } catch(e){} freeURL(r.u); }
+        await dbPut('artworks', art); await dbPut('scenes', scene); LIB.arts.push(art); newArts.push(art);
+        say('artwork: ' + f.name + (r ? ' ' + art.w + 'x' + art.h : ' (cannot decode: universal effects only)'));
+      }
+    } catch(e){ say('FAILED: ' + f.name + ' (' + e.message + ')'); }
+  }
+  // pair by file name
+  let paired = 0;
+  for (const s of LIB.songs){
+    if (s.artworkIds.length) continue;
+    const a = LIB.arts.find(a => normName(a.name) === normName(s.title));
+    if (a){ s.artworkIds = [a.id]; await dbPut('songs', s); paired++; }
+  }
+  say('done · paired by name: ' + paired);
+  await loadLibrary(); await refreshUI();
+}
+
+/* ================= QUEUE / AUTO DJ PLANNING ================= */
+const Q = { order:[], idx:-1, repeat:true, shuffle:false, stopMode:'none', stopN:0, stopAt:'', played:0, passOK:0, src:'all',
+            stopAfterThis:false, failStreak:0 };
+function shuffleArr(a){ for (let i = a.length - 1; i > 0; i--){ const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+function sourceSongIds(src){
+  if (src === 'all') return LIB.songs.map(s => s.id);
+  const p = LIB.playlists.find(p => p.id === src); return p ? p.songIds.filter(id => songById(id)) : [];
+}
+function passOrder(lastId){
+  const ids = sourceSongIds(Q.src); if (!Q.shuffle) return ids.slice();
+  const o = shuffleArr(ids.slice()); if (o.length > 1 && o[0] === lastId) o.push(o.shift()); return o;
+}
+function newPass(first){ Q.order = first ? passOrder(null) : (Q.nextOrder || passOrder(Q.order.at(-1))); Q.nextOrder = null; Q.passOK = 0; }
+/* the first occurrence of HH:MM after the start (crosses midnight correctly) */
+function computeStopTs(startMs, hhmm){
+  const [h, m] = String(hhmm || '').split(':').map(Number); if (!isFinite(h) || !isFinite(m)) return 0;
+  const d = new Date(startMs); d.setHours(h, m, 0, 0); if (d.getTime() <= startMs) d.setDate(d.getDate() + 1); return d.getTime();
+}
+function stopDue(){
+  if (Q.stopAfterThis) return 'stop after this song';
+  if (Q.stopMode === 'songs' && Q.played >= Q.stopN) return 'scheduled: ' + Q.stopN + ' songs played';
+  if (Q.stopMode === 'time' && Q.stopTs && Date.now() >= Q.stopTs) return 'scheduled end time ' + Q.stopAt;
+  return '';
+}
+/* prepare = read file + validate decodability on a DETACHED element (never connected, never played) */
+async function prepareSong(id){
+  const s = songById(id); if (!s) throw new Error('song missing from library');
+  const blob = s.blob || await fsRead(s.file);
+  const url = mkURL(blob);
+  const okAudio = await new Promise(res => { const a = new Audio(); a.muted = true; a.preload = 'auto'; let done = false;
+    const fin = ok => { if (done) return; done = true; a.removeAttribute('src'); a.load(); res(ok); };
+    a.oncanplaythrough = () => fin(true); a.onerror = () => fin(false); later(() => fin(false), 10000); a.src = url; });
+  if (!okAudio){ freeURL(url); throw new Error('cannot be decoded'); }
+  let img = null, imgURL = null;
+  const art = s.artworkIds.length ? artById(s.artworkIds[(Q.played + s.artworkIds.length) % s.artworkIds.length]) : null;
+  if (art){ try { const r = await loadImageFrom(art.blob || await fsRead(art.file)); if (r){ img = r.im; imgURL = r.u; } } catch(e){ log('artwork unavailable -> universal: ' + art.name); } }
+  return { id, song:s, url, img, imgURL };
+}
+/* find the next playable song from position i; never loops forever */
+async function nextPlayable(startIdx){
+  let i = startIdx, tries = 0, wrapped = 0;
+  while (tries < 2*Math.max(1, Q.order.length) + 2){
+    if (i >= Q.order.length){
+      if (!Q.repeat) return null;
+      if (Q.passOK === 0 && wrapped > 0) return null;           // a full pass with nothing playable
+      if (Q.passOK === 0 && tries > 0 && tries >= Q.order.length) return null;
+      newPass(false); i = 0; wrapped++;
+      if (!Q.order.length) return null;
+    }
+    tries++;
+    try { const pr = await prepareSong(Q.order[i]); pr.idx = i; return pr; }
+    catch(e){ st.skips++; log('SKIP unavailable: ' + ((songById(Q.order[i]) || {}).title || Q.order[i]) + ' (' + e.message + ')'); i++; }
+  }
+  return null;
+}
+
+/* ================= PLAYER (A2.1 element, source swap, preloading, gap measurement, watchdog) ================= */
+const PL = { cur:null, next:null, preparing:false, prepP:null, switching:false, tEnded:0, lastAudible:0, audibleBefore:0, gapOpen:false, audGapOpen:false,
+  lastCT:-1, stuck:0, retried:false, wd:0, hb:0, songStats:{} };
+async function startSong(pr, seekTo){
+  const sid = SESSION;
+  if (PL.cur){ freeURL(PL.cur.url); freeURL(PL.cur.imgURL); }
+  if (pr.nextPass){ Q.order = Q.nextOrder || Q.order; Q.nextOrder = null; Q.passOK = 0; }
+  PL.cur = pr; Q.idx = pr.idx; PL.retried = false; PL.stuck = 0; PL.lastCT = -1;
+  applyScene(pr.song, pr.img);
+  if (pr.imgURL) $('fallback').style.backgroundImage = 'url("' + pr.imgURL + '")'; else $('fallback').style.backgroundImage = 'none';
+  // reset per-song musical state, keep adaptive levels
+  F.ioi = []; F.bpm = 0; F.conf = 0; F.kicks = 0; F.kGrid = 0;
+  D.auto = true; D.drops = [];
+  const cues = parseDrops(pr.song.cues || ''); if (cues.length){ D.auto = false; cues.forEach(t => addDrop(t, Math.min(ACC, t*0.6), false)); }
+  resetDirector('new song'); D.prevSongT = 0; D.autoN = 0; D.manN = 0;
+  userStop = true;                                           // suppress A2.1 auto-resume during the swap
+  const stallsBefore = st.stalls;
+  A.el.src = pr.url;
+  try {
+    if (seekTo > 0) await new Promise(r => { A.el.addEventListener('loadedmetadata', () => { try { A.el.currentTime = seekTo; } catch(e){} r(); }, { once:true }); later(r, 4000); });
+    await A.el.play();
+  } catch(e){ userStop = false; throw e; }
+  if (sid !== SESSION) return;                                // the show was stopped meanwhile
+  userStop = false; setPauseState(false);                    // a new song always plays: state, watchdog and labels agree
+  later(() => { st.swapWaits += st.stalls - stallsBefore; }, 1500);
+  PL.gapOpen = PL.tEnded > 0; PL.audGapOpen = PL.tEnded > 0;
+  st.songs++; Q.played++; Q.passOK++; Q.failStreak = 0;
+  log('PLAY ' + (Q.idx + 1) + '/' + Q.order.length + ' · ' + pr.song.title + ' · scene ' + SCN.name);
+  showTitle(pr.song.title); journal(); updateManualUI();
+}
+async function advance(reason){
+  if (!running || PL.switching) return;
+  const why = stopDue();
+  if (why){ endShow(why); return; }
+  const sid = SESSION; PL.switching = true;
+  try { await advanceInner(sid); } finally { if (sid === SESSION) PL.switching = false; }
+}
+async function advanceInner(sid){
+  if (PL.prepP){ try { await PL.prepP; } catch(e){} }
+  let pr = PL.next; PL.next = null;
+  if (!pr) pr = await nextPlayable(Q.idx + 1);
+  if (sid !== SESSION || !running) { if (pr){ freeURL(pr.url); freeURL(pr.imgURL); } return; }
+  if (!pr){ endShow(!Q.order.length ? 'playlist is empty' : (!Q.repeat && Q.idx + 1 >= Q.order.length) ? 'playlist finished' : 'no playable songs left'); return; }
+  try { await startSong(pr, 0); }
+  catch(e){ st.skips++; log('SKIP (play failed: ' + e.name + ')'); freeURL(pr.url); freeURL(pr.imgURL);
+    if (++Q.failStreak > Math.max(3, Q.order.length)){ endShow('every song failed to play'); return; }
+    Q.idx = pr.idx; later(() => { if (sid === SESSION) advance('after failure'); }, 300); }
+}
+function onEnded(){
+  if (!running) return;
+  PL.tEnded = performance.now(); PL.audibleBefore = PL.lastAudible;
+  log('song ended');
+  advance('ended');
+}
+function preloadNext(){
+  if (PL.preparing || PL.next || !running || stopDue()) return;
+  const sid = SESSION, i = Q.idx + 1, boundary = i >= Q.order.length;
+  if (boundary && !Q.repeat) return;
+  if (boundary && !Q.nextOrder) Q.nextOrder = passOrder(Q.order.at(-1));   // next pass decided now, applied only at the switch
+  PL.preparing = true;
+  PL.prepP = (async () => {
+    try {
+      let pr = null;
+      if (!boundary) pr = await nextPlayableIn(Q.order, i);
+      else { pr = await nextPlayableIn(Q.nextOrder, 0); if (pr) pr.nextPass = true; }
+      if (pr && sid === SESSION && running){ PL.next = pr; log('next prepared: ' + pr.song.title + (pr.nextPass ? ' (next pass)' : '')); }
+      else if (pr){ freeURL(pr.url); freeURL(pr.imgURL); }
+    } finally { PL.preparing = false; PL.prepP = null; }
+  })();
+}
+/* try songs of an order from position i to its end, no wrapping (used for preloading) */
+async function nextPlayableIn(order, i){
+  for (; order && i < order.length; i++){
+    try { const pr = await prepareSong(order[i]); pr.idx = i; return pr; }
+    catch(e){ st.skips++; log('SKIP unavailable: ' + ((songById(order[i]) || {}).title || order[i]) + ' (' + e.message + ')'); }
+  }
+  return null;
+}
+function playerTick(now){
+  if (!running || !A) return;
+  const el = A.el;
+  // measure ACTUAL gaps: element gap (ended -> time advancing) and audible gap (last sound -> first sound)
+  if (PL.gapOpen && el.currentTime > 0.02 && !el.paused){ const g = now - PL.tEnded; st.gaps.push(g); PL.gapOpen = false; log('transition gap (element) ' + g.toFixed(0) + ' ms'); }
+  // preload when 30 s remain (or immediately for short songs)
+  if (isFinite(el.duration) && el.duration - el.currentTime < 30) preloadNext();
+}
+function watchdog(){
+  if (!running || !A || userStop || PAUSED) { PL.stuck = 0; return; }
+  const el = A.el, ct = el.currentTime;
+  if (!el.paused && Math.abs(ct - PL.lastCT) < 0.001){ if (++PL.stuck >= 8) recoverStall(); } else PL.stuck = 0;
+  PL.lastCT = ct;
+}
+async function recoverStall(){
+  if (PL.switching) return;
+  PL.stuck = 0; st.watchdog++;
+  if (!PL.retried && PL.cur){ PL.retried = true; const pos = A.el.currentTime; log('WATCHDOG: playback frozen -> reload at ' + fmt(pos));
+    userStop = true; A.el.src = PL.cur.url; try { await new Promise(r => { A.el.addEventListener('loadedmetadata', () => { try { A.el.currentTime = pos; } catch(e){} r(); }, { once:true }); later(r, 4000); }); await A.el.play(); } catch(e){} userStop = false; }
+  else { log('WATCHDOG: still frozen -> skip'); onEnded(); }
+}
+function onAudioError(){
+  if (!running || !PL.cur) return;
+  if (!PL.retried){ PL.retried = true; log('audio error -> one retry'); const pos = A.el.currentTime || 0;
+    const sid = SESSION;
+    later(async () => { if (sid !== SESSION || !running) return; userStop = true; A.el.src = PL.cur.url; try { A.el.currentTime = pos; await A.el.play(); } catch(e){ userStop = false; onEnded(); return; } userStop = false; }, 500); }
+  else { log('audio error again -> skip'); onEnded(); }
+}
+
+/* ================= SHOW CONTROL ================= */
+let PAUSED = false, BENCH = null, probeOn = false;
+function showTitle(t){ $('title').textContent = t; later(() => $('title').classList.add('on'), 1200); later(() => $('title').classList.remove('on'), 11000); }
+let SESSION = 0, LIFE = 'idle', stopP = null;
+const LOOPS = { raf:0, adapt:0, hud:0 };
+async function begin(mode, opts){
+  opts = opts || {};
+  if (LIFE === 'stopping' && stopP) await stopP;            // stop -> immediate restart: wait for the old session to finish
+  if (LIFE !== 'idle') return false;
+  LIFE = 'starting';
+  const ok = await beginInner(mode, opts).catch(e => { log('start failed: ' + e.message); return false; });
+  if (!ok && LIFE === 'starting') LIFE = 'idle';
+  return ok;
+}
+async function beginInner(mode, opts){
+  const sid = ++SESSION;
+  setMsg('');
+  showMode = mode;
+  Q.src = opts.src || $('srcList').value || 'all'; Q.shuffle = (opts.shuffle !== undefined) ? opts.shuffle : $('order').value === 'shuffle';
+  Q.repeat = (opts.repeat !== undefined) ? opts.repeat : $('repeat').checked;
+  Q.stopMode = opts.stopMode || $('stopMode').value; Q.stopN = +(opts.stopN || $('stopN').value); Q.stopAt = opts.stopAt || $('stopT').value;
+  Q.played = opts.played || 0; Q.stopAfterThis = false; Q.failStreak = 0; Q.nextOrder = null;
+  Q.stopTs = Q.stopMode === 'time' ? (opts.stopTs || computeStopTs(Date.now(), Q.stopAt)) : 0;
+  if (opts.order){ Q.order = opts.order.filter(id => songById(id)); Q.passOK = 0; } else newPass(true);
+  if (!Q.order.length){ setMsg('The playlist is empty. Import songs in the Library first.'); return false; }
+  qMode = opts.quality || $('qual').value; tier = qMode === 'auto' ? 1 : +qMode; D.inten = +(opts.inten || $('inten').value); BASE_INTEN = D.inten;
+  document.body.classList.toggle('onair', mode !== 'manual'); document.body.classList.toggle('manual', mode === 'manual');
+  $('manualCard').hidden = mode !== 'manual';
+  if (mode === 'show') await goFullscreen();
+  try { A = buildAudio(false); A.el.addEventListener('error', onAudioError); }
+  catch(e){ setMsg('Audio engine could not start: ' + e.message); exitToControl(); return false; }
+  PL.tEnded = 0; PL.gapOpen = false; PL.audGapOpen = false; PL.next = null; PL.prepP = null; PL.preparing = false; PL.switching = false; PL.cur = null;
+  running = true; userStop = false; setPauseState(false); last = 0; t0 = performance.now(); st.prevT = t0; logLines.length = 0;
+  // every counter is per session: an earlier recovery can never satisfy a new benchmark
+  Object.assign(st, { songs:0, skips:0, gaps:[], audGaps:[], swapWaits:0, stalls:0, sysPause:0, ctxRecover:0, errors:0, watchdog:0,
+    glLost:0, glRestored:0, glErrors:0, glFlags:0, fsLost:0, bg:0, late:0, worst:0, frames:0, ticks:0, prevF:0, flashMax:0, redFlashMax:0 });
+  ftimes.fill(0); fpos = 0; jankWin = 0; cleanWin = 0; glErrRun = 0; hiE = 0; prbReset();
+  try { await A.ac.resume(); } catch(e){}
+  try { if (!glOK && !glFatal){ initGL(); useFallback(false); log('WebGL2 renderer ready (2 scene variants)'); } }
+  catch(e){ glFatal = true; useFallback(true, e.message); }
+  const pr = await nextPlayable(opts.idx || 0);
+  if (sid !== SESSION){ if (pr){ freeURL(pr.url); freeURL(pr.imgURL); } return false; }
+  if (!pr){ running = false; try { await A.ac.close(); } catch(e){} A = null; setMsg('No playable songs in this playlist (all files missing or unreadable).'); exitToControl(); return false; }
+  try { await startSong(pr, opts.pos || 0); }
+  catch(e){
+    running = false; try { await A.ac.close(); } catch(_){} A = null; freeURL(pr.url); freeURL(pr.imgURL);
+    if (e.name === 'NotAllowedError'){ showTapToResume(mode, opts); return false; }
+    setMsg('Playback failed: ' + e.name + ' ' + e.message); exitToControl(); return false;
+  }
+  log('show started · ' + mode + ' · ' + Q.order.length + ' songs · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : ''));
+  $('hud').hidden = mode !== 'preview'; $('tools').hidden = mode !== 'preview';
+  lockWake();
+  PL.wd = every(watchdog, 1000); PL.hb = every(journal, 5000);
+  LOOPS.adapt++; later(function adaptLoop(){ if (sid !== SESSION){ LOOPS.adapt--; return; } adapt(); later(adaptLoop, 3000); }, 3000);
+  LOOPS.hud++; later(function hudLoop(){ if (sid !== SESSION){ LOOPS.hud--; return; } hud(); fatigue(); later(hudLoop, 1000); }, 1000);
+  LOOPS.raf++; const tick = now => { if (sid !== SESSION){ LOOPS.raf--; return; } raf = requestAnimationFrame(tick); frame(now); };
+  raf = requestAnimationFrame(tick);
+  LIFE = 'running';
+  return true;
+}
+function exitToControl(){ document.body.classList.remove('onair', 'manual'); $('manualCard').hidden = true; $('hud').hidden = true; $('tools').hidden = true; }
+async function endShow(reason){
+  if (!running) return;
+  log('END · ' + reason);
+  $('endcard').classList.add('on');
+  await stopShow(reason, true);
+}
+function stopShow(reason, keepCard){
+  if (!running || LIFE === 'stopping') return stopP || Promise.resolve();
+  LIFE = 'stopping'; SESSION++;                              // invalidates every pending async step of the old session
+  stopP = stopInner(reason, keepCard).finally(() => { LIFE = 'idle'; stopP = null; });
+  return stopP;
+}
+async function stopInner(reason, keepCard){
+  userStop = true; running = false; $('panel').hidden = true;
+  try { A.song.gain.setTargetAtTime(0, A.ac.currentTime, 0.25); } catch(e){}
+  await new Promise(r => setTimeout(r, 900));
+  cancelAnimationFrame(raf); if (LOOPS.raf > 0) LOOPS.raf--; cancel(PL.wd); cancel(PL.hb); cancel(wakeSlot); wakeSlot = 0;
+  try { A.el.pause(); A.el.removeAttribute('src'); A.el.load(); } catch(e){}
+  try { await A.ac.close(); } catch(e){}
+  if (PL.cur){ freeURL(PL.cur.url); freeURL(PL.cur.imgURL); PL.cur = null; }
+  if (PL.next){ freeURL(PL.next.url); freeURL(PL.next.imgURL); PL.next = null; }
+  journalClear();
+  try { if (wake) await wake.release(); } catch(e){} wake = null;
+  const dur = (performance.now() - t0)/1000;
+  const rep = report(reason, dur);
+  $('report').hidden = false; $('report').textContent = rep; lastReport = rep;
+  const wasBench = !!BENCH;
+  if (BENCH){ BENCH.done(rep); }
+  if (!keepCard){ try { if (document.fullscreenElement) await document.exitFullscreen(); } catch(e){} exitToControl(); $('endcard').classList.remove('on'); }
+  else {
+    setMsg('Playback ended (' + reason + '). The end card is on screen.\nThe YouTube broadcast is STILL LIVE: end it in Streamlabs. Tap the screen to return to the Control Room.');
+    const back = () => { $('endcard').classList.remove('on'); exitToControl(); try { if (document.fullscreenElement) document.exitFullscreen(); } catch(e){} };
+    stage.addEventListener('click', back, { once:true });
+    if (wasBench) back();
+  }
+  A = null; refreshUI();
+}
+let lastReport = '';
+function report(reason, dur){
+  const arr = Array.from(ftimes).filter(x => x > 0).sort((a, b) => a - b);
+  const q = k => arr.length ? arr[Math.min(arr.length-1, Math.floor(arr.length*k))].toFixed(0) : '-';
+  const g = st.gaps.length ? st.gaps : [0], mx = Math.max(...g);
+  return 'DESYNC LIVE STUDIO ' + VERSION + ' · SESSION REPORT (' + reason + ')\n' +
+    'duration ' + fmt(dur) + ' · songs played ' + st.songs + ' · skipped ' + st.skips + ' · watchdog recoveries ' + st.watchdog + '\n' +
+    'transition gaps (element, ms): ' + (st.gaps.length ? st.gaps.map(x => x.toFixed(0)).join(', ') : 'none') + ' · max ' + mx.toFixed(0) + '\n' +
+    'audible gaps incl. song tails (ms): ' + (st.audGaps.length ? st.audGaps.map(x => x.toFixed(0)).join(', ') : 'none') + '\n' +
+    'render avg ' + (st.frames/Math.max(dur, 1)).toFixed(1) + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · worst ' + st.worst.toFixed(0) + ' ms · tier ' + TIERS[tier].name + '\n' +
+    'webgl lost ' + st.glLost + ' / restored ' + st.glRestored + ' · gl errors ' + st.glErrors + (glFatal ? ' · ENDED IN FALLBACK' : '') + '\n' +
+    'audio: buffering during playback ' + (st.stalls - st.swapWaits) + ' (+' + st.swapWaits + ' loading waits at switches) · system pauses ' + st.sysPause + ' · engine recoveries ' + st.ctxRecover + ' · errors ' + st.errors + '\n' +
+    (probeOn ? 'flash safety (diagnostic, worst of 9 regions): ' + st.flashMax + ' general / ' + st.redFlashMax + ' red flashes per s (limit 3)\n' : '') +
+    'resources ' + JSON.stringify(resCounts()) + '\n' +
+    'fullscreen lost ' + st.fsLost + ' · background ' + st.bg + '\n--- last events ---\n' + logLines.join('\n');
+}
+function setPauseState(p){ PAUSED = p; PL.stuck = 0; ['pPause','tPause','mPause'].forEach(id => $(id).textContent = p ? 'Resume' : 'Pause'); }
+function setPause(p){
+  if (!running || PL.switching) return;
+  setPauseState(p); userStop = p;
+  if (p) A.el.pause(); else A.el.play().catch(e => log('resume failed ' + e.name));
+  log(p ? 'paused by operator' : 'resumed by operator');
+}
+async function skip(){ if (!running || PL.switching) return; log('skip by operator'); userStop = true; A.el.pause(); PL.tEnded = performance.now(); await advance('skip'); if (running && !PL.cur) userStop = false; }
+function triggerEvent(){ if (!running) return; const t = A.el.currentTime + 4; addDrop(t, 4, true); log('cinematic event armed @ ' + fmt(t) + ' (4 s build)'); }
+
+/* ================= RECOVERY JOURNAL (app restart: same queue, order, song, position, schedule) ================= */
+const JKEY = 'desync.journal.v1';
+function journal(){
+  if (!running || !A || showMode === 'bench') return;
+  try { localStorage.setItem(JKEY, JSON.stringify({ active:true, ts:Date.now(), mode:showMode, src:Q.src, order:Q.order, idx:Q.idx,
+    pos:A.el.currentTime || 0, repeat:Q.repeat, shuffle:Q.shuffle, stopMode:Q.stopMode, stopN:Q.stopN, stopAt:Q.stopAt, stopTs:Q.stopTs, played:Math.max(0, Q.played - 1),
+    quality:qMode, inten:BASE_INTEN })); } catch(e){}
+}
+function journalClear(){ try { localStorage.removeItem(JKEY); } catch(e){} }
+function journalRead(){ try { const j = JSON.parse(localStorage.getItem(JKEY) || 'null'); return j && j.active && Date.now() - j.ts < 6*3600e3 ? j : null; } catch(e){ return null; } }
+function offerResume(j){
+  const s = songById(j.order[j.idx]);
+  if (!s) return;
+  let n = 10; $('dlg').hidden = false;
+  const txt = () => $('dlgtxt').innerHTML = '<b>The show was interrupted.</b><br>Resume ' + (j.mode === 'manual' ? 'Manual DJ' : 'Auto DJ') + ' at song ' + (j.idx + 1) + '/' + j.order.length +
+    ' "' + s.title.replace(/</g, '&lt;') + '" at ' + fmt(j.pos) + '?<br><span class="mini">This restores the app only. If Streamlabs or YouTube stopped, restart the stream in Streamlabs.</span><br>Resuming automatically in ' + n + ' s';
+  txt();
+  const tid = every(() => { n--; txt(); if (n <= 0) go(); }, 1000);
+  const go = () => { cancel(tid); $('dlg').hidden = true; begin(j.mode === 'preview' ? 'preview' : j.mode, { src:j.src, order:j.order, idx:j.idx, pos:j.pos, repeat:j.repeat, shuffle:j.shuffle,
+    stopMode:j.stopMode, stopN:j.stopN, stopAt:j.stopAt, stopTs:j.stopTs, played:j.played, quality:j.quality, inten:j.inten }); };
+  $('dlgYes').onclick = go;
+  $('dlgNo').onclick = () => { cancel(tid); $('dlg').hidden = true; journalClear(); };
+}
+function showTapToResume(mode, opts){
+  $('tapres').hidden = false; $('tapres').textContent = 'Tap anywhere to resume the show\n(Chrome requires one touch after a restart)';
+  $('tapres').onclick = () => { $('tapres').hidden = true; begin(mode, opts); };
+}
+
+/* ================= LOOP ================= */
+function frame(now){
+  st.ticks++;
+  try { if (A) { beatTick(now); audibleTrack(now); } } catch(e){ st.glErrors++; log('beat error: ' + e.message); }
+  if (!last){ last = now; return; }
+  const dtms = now - last;
+  if (dtms < FRAME - 3) return;
+  last = now; st.frames++;
+  ftimes[fpos++ % 120] = dtms;
+  if (dtms > st.worst && st.frames > 30) st.worst = dtms;
+  if (dtms > 50){ st.late++; jankWin++; }
+  const dt = Math.min(dtms, 100) / 1000;
+  try { analyse(now, dt); direct(now, dt); pushRing(); playerTick(now); }
+  catch(e){ st.glErrors++; log('director error: ' + e.message); }
+  if (glOK && !glFatal){
+    try {
+      render(now); glErrRun = 0;
+      if (probeOn) probe();
+      if (!$('hud').hidden && st.frames % 60 === 0){ const e = G.gl.getError(); if (e !== G.gl.NO_ERROR){ st.glFlags++; lastGlErr = '0x' + e.toString(16); log('GL error flag ' + lastGlErr); } }
+    }
+    catch(e){ st.glErrors++; if (++glErrRun > 5){ useFallback(true, 'render errors: ' + e.message); glOK = false; later(rebuildRenderer, 30000); } }
+  } else fallbackFrame(now);
+}
+function audibleTrack(now){
+  // full-band level from the unsmoothed time-domain buffer the kick detector already filled
+  const td = F.td; if (!td) return; let s = 0; for (let i = 0; i < td.length; i += 4) s += td[i]*td[i];
+  const rms = Math.sqrt(s / (td.length/4));
+  if (rms > 0.001){
+    if (PL.audGapOpen && !PL.gapOpen){ const g = now - PL.audibleBefore; st.audGaps.push(g); PL.audGapOpen = false; }
+    PL.lastAudible = now;
+  }
+}
+function rebuildRenderer(){
+  if (!running || glOK) return;
+  try { disposing = false; initGL(); setSceneTextures(); glFatal = false; useFallback(false); log('renderer rebuilt'); }
+  catch(e){ log('renderer rebuild failed: ' + e.message); later(rebuildRenderer, 60000); }
+}
+function adapt(){
+  if (!running || qMode !== 'auto' || !glOK) { jankWin = 0; return; }
+  const arr = Array.from(ftimes).filter(x => x > 0).sort((a, b) => a - b);
+  const p95 = arr.length ? arr[Math.floor(arr.length*0.95)] : 33;
+  if ((jankWin >= 4 || p95 > 42) && tier > 0){ tier--; sizeCanvas(); log('quality down -> ' + TIERS[tier].name + ' (p95 ' + p95.toFixed(0) + ' ms)'); cleanWin = 0; }
+  else if (jankWin === 0 && p95 < 36){ if (++cleanWin >= 5 && tier < 3 && !(st.glLost >= 3)){ tier++; sizeCanvas(); log('quality up -> ' + TIERS[tier].name); cleanWin = 0; } }
+  else cleanWin = 0;
+  jankWin = 0;
+}
+/* visual fatigue governor: after ~20 min of sustained high energy, cinematic intensity eases by 15 % */
+let BASE_INTEN = 1, hiE = 0;
+function fatigue(){ hiE = F.energy > 0.7 ? hiE + 1 : Math.max(0, hiE - 2); D.inten = BASE_INTEN * (hiE > 1200 ? 0.85 : 1); }
+
+/* ================= FLASH-SAFETY PROBE (diagnostic: benchmark/test) =================
+   Regional, per WCAG 2.3.1 intent: 9 overlapping windows, each 1/4 of the screen area (a larger area than the 10-degree
+   field at broadcast viewing distance, so the check is conservative). Per window: general flashes (opposing changes of
+   >= 0.10 relative luminance with the darker state < 0.80) and saturated-red flashes. Reported = worst window, per second.
+   Runtime ENFORCEMENT is by design bounds in the Director (see report), not by this probe. */
+const PRB = { c:null, g:null, win:[], inject:null, lastL:null, lastR:null };
+function prbReset(){ PRB.win = []; for (let w = 0; w < 9; w++) PRB.win.push({ l:{ dir:0, min:1, max:0, ev:[] }, r:{ dir:0, min:1, max:0, ev:[] } }); }
+prbReset();
+function prbStep(sv, v, thr, isLum, now){
+  if (sv.dir >= 0){ sv.max = Math.max(sv.max, v); if (sv.max - v >= thr && (!isLum || v < 0.8)){ sv.ev.push(now); sv.dir = -1; sv.min = v; } }
+  if (sv.dir <= 0){ sv.min = Math.min(sv.min, v); if (v - sv.min >= thr && (!isLum || sv.min < 0.8)){ sv.ev.push(now); sv.dir = 1; sv.max = v; } }
+  while (sv.ev.length && now - sv.ev[0] > 1000) sv.ev.shift();
+  return Math.floor(sv.ev.length / 2);
+}
+function probe(){
+  if (!PRB.c){ PRB.c = document.createElement('canvas'); PRB.c.width = 32; PRB.c.height = 18; PRB.g = PRB.c.getContext('2d', { willReadFrequently:true }); }
+  PRB.g.drawImage(cv, 0, 0, 32, 18);
+  const d = PRB.g.getImageData(0, 0, 32, 18).data, now = performance.now();
+  const lin = v => { v /= 255; return v <= 0.04045 ? v/12.92 : Math.pow((v + 0.055)/1.055, 2.4); };
+  const Lp = new Float32Array(576), Rp = new Uint8Array(576);
+  for (let k = 0, i = 0; k < 576; k++, i += 4){ Lp[k] = 0.2126*lin(d[i]) + 0.7152*lin(d[i+1]) + 0.0722*lin(d[i+2]);
+    Rp[k] = (d[i] > 140 && d[i+1] < 0.35*d[i] && d[i+2] < 0.35*d[i]) ? 1 : 0; }
+  let worstL = 0, worstR = 0, gL = 0;
+  for (let w = 0; w < 9; w++){
+    const x0 = (w % 3) * 8, y0 = ((w / 3) | 0) * 4; let L = 0, R = 0, n = 0;
+    for (let y = y0; y < y0 + 9; y++) for (let x = x0; x < x0 + 16; x++){ L += Lp[y*32 + x]; R += Rp[y*32 + x]; n++; }
+    L /= n; R /= n;
+    if (PRB.inject){ const v = PRB.inject(now, w); if (v){ L = v[0]; R = v[1]; } }          // test hook only
+    if (w === 4){ PRB.lastL = L; PRB.lastR = R; }
+    worstL = Math.max(worstL, prbStep(PRB.win[w].l, L, 0.10, true, now));
+    worstR = Math.max(worstR, prbStep(PRB.win[w].r, R, 0.20, false, now));
+  }
+  st.flashMax = Math.max(st.flashMax, worstL); st.redFlashMax = Math.max(st.redFlashMax, worstR);
+}
+
+/* ================= FALLBACK + CONTEXT LOSS ================= */
+function useFallback(on, why){ $('fallback').hidden = !on; cv.style.visibility = on ? 'hidden' : 'visible'; if (on && why) log('visual fallback: ' + why); }
+function fallbackFrame(now){ const p = now/1000;
+  $('fallback').style.transform = 'translate3d(' + (Math.sin(p*0.03)*1.0).toFixed(3) + '%,' + (Math.cos(p*0.02)*0.7).toFixed(3) + '%,0) scale(' + (1.03 + 0.01*D.pulse).toFixed(4) + ')'; }
+cv.addEventListener('webglcontextlost', e => { e.preventDefault(); glOK = false; if (disposing) return; st.glLost++; useFallback(true, 'WebGL context lost'); });
+cv.addEventListener('webglcontextrestored', () => {
+  try { initGL(); setSceneTextures(); st.glRestored++; useFallback(false); log('WebGL context restored'); }
+  catch(e){ glFatal = true; log('restore failed: ' + e.message); }
+});
+
+/* ================= DIAGNOSTICS ================= */
+function hud(){
+  if (!running) return;
+  const now = performance.now(), secs = (now - (st.prevT || now))/1000 || 1;
+  st.fps = Math.round((st.frames - st.prevF)/secs); st.prevF = st.frames; st.prevT = now;
+  if ($('hud').hidden) return;
+  const arr = Array.from(ftimes).filter(x => x > 0).sort((a, b) => a - b);
+  const q = k => arr.length ? arr[Math.min(arr.length-1, Math.floor(arr.length*k))].toFixed(0) : '-';
+  const el = A.el, T = TIERS[tier], s = PL.cur ? PL.cur.song : null;
+  $('hud').textContent =
+    'DESYNC LIVE STUDIO ' + VERSION + ' · ' + showMode.toUpperCase() + '   elapsed ' + fmt((now - t0)/1000) + '\n' +
+    'song ' + (Q.idx + 1) + '/' + Q.order.length + ' ' + (s ? s.title : '-') + ' · ' + fmt(el.currentTime) + ' / ' + (isFinite(el.duration) ? fmt(el.duration) : '?') +
+    ' · played ' + st.songs + ' · skipped ' + st.skips + ' · next ' + (PL.next ? PL.next.song.title : (PL.preparing ? 'preparing' : '-')) + '\n' +
+    'scene ' + SCN.name + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
+    'render ' + st.fps + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · tier ' + (qMode === 'auto' ? 'AUTO ' : '') + T.name + ' · canvas ' + cv.width + 'x' + cv.height + '\n' +
+    'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · errors ' + st.glErrors + ' · res ' + JSON.stringify(resCounts()) + '\n' +
+    'director ' + D.phase + ' · light ' + D.light.toFixed(2) + ' · drops auto ' + D.autoN + ' / manual ' + D.manN + ' · intensity ' + D.inten.toFixed(2) + '\n' +
+    'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + ' · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
+    'audio ' + A.ac.state + ' · buffering ' + st.stalls + ' · sys-pauses ' + st.sysPause + ' · errors ' + st.errors + ' · gaps ' + st.gaps.map(x => x.toFixed(0)).join(',') + ' ms · wake ' + (wakeHeld() ? 'ON' : 'off') + '\n' +
+    '--- log ---\n' + logLines.join('\n');
+}
+
+/* ================= WAKE LOCK (A2.1 single-slot logic) + FULLSCREEN ================= */
+let wake = null, wakePerm = 'n/a', wakeSlot = 0, wakeBusy = false, wakeRetry = 0, lastTap = 0;
+if (navigator.permissions && navigator.permissions.query)
+  navigator.permissions.query({ name:'screen-wake-lock' }).then(r => { wakePerm = r.state; r.onchange = () => { wakePerm = r.state; if (running && r.state !== 'denied') wakeSoon(200); }; }).catch(() => { wakePerm = 'not queryable'; });
+function wakeHeld(){ return !!(wake && !wake.released); }
+function wakeSoon(ms){ cancel(wakeSlot); wakeSlot = later(() => { wakeSlot = 0; lockWake(); }, ms); }
+async function lockWake(){
+  if (!running || wakeBusy || wakeHeld() || !('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+  wakeBusy = true;
+  try { wake = await navigator.wakeLock.request('screen'); wakeRetry = 0;
+    wake.addEventListener('release', () => { if (running && document.visibilityState === 'visible') wakeSoon(300); }, { once:true }); }
+  catch(e){ log('wake lock failed: ' + e.name); if (wakePerm !== 'denied' && running) wakeSoon(Math.min(30000, 1000 * 2 ** Math.min(wakeRetry++, 5))); }
+  finally { wakeBusy = false; }
+}
+document.addEventListener('pointerdown', () => { if (running && !wakeHeld() && performance.now() - lastTap > 15000){ lastTap = performance.now(); lockWake(); } }, true);
+document.addEventListener('visibilitychange', () => {
+  if (!running) return;
+  if (document.visibilityState === 'visible'){ log('back in foreground'); A.ac.resume().catch(() => {}); last = 0; if (wakePerm !== 'denied') wakeSoon(500); }
+  else { st.bg++; log('Chrome went to background (visuals frozen, audio continues)'); journal(); }
+});
+document.addEventListener('fullscreenchange', () => { if (running && showMode === 'show' && !document.fullscreenElement){ st.fsLost++; log('fullscreen lost (next touch restores it)'); } });
+document.addEventListener('click', () => { if (running && showMode === 'show' && !document.fullscreenElement && $('panel').hidden) goFullscreen(); });
+async function goFullscreen(){
+  try { await document.documentElement.requestFullscreen({ navigationUI:'hide' }); } catch(e){ log('fullscreen refused: ' + e.name); }
+  try { await screen.orientation.lock('landscape'); } catch(e){}
+}
+window.addEventListener('pagehide', () => { if (running) journal(); });
+
+/* ================= GESTURES & PANELS ================= */
+let lastTapT = 0, twoAt = 0;
+document.addEventListener('touchstart', e => {
+  if (!running) return;
+  if (e.touches.length === 2){ twoAt = performance.now(); $('panel').hidden = !$('panel').hidden; e.preventDefault(); }
+}, { passive:false });
+document.addEventListener('touchend', e => {
+  if (!running || e.touches.length || !$('panel').hidden || showMode !== 'preview' || (e.target.closest && e.target.closest('#tools'))) return;
+  const n = performance.now(); if (n - twoAt < 500) return;
+  if (n - lastTapT < 350){ $('hud').hidden = !$('hud').hidden; lastTapT = 0; hud(); } else lastTapT = n;
+});
+$('panel').addEventListener('click', e => { if (e.target === $('panel')) $('panel').hidden = true; });
+$('pClose').onclick = () => { $('panel').hidden = true; };
+$('pSkip').onclick = () => { $('panel').hidden = true; skip(); };
+$('pPause').onclick = () => { $('panel').hidden = true; setPause(!PAUSED); };
+$('pHud').onclick = () => { $('panel').hidden = true; $('hud').hidden = !$('hud').hidden; hud(); };
+$('pFs').onclick = () => { $('panel').hidden = true; goFullscreen(); };
+$('pStopAfter').onclick = () => { $('panel').hidden = true; Q.stopAfterThis = true; log('will stop after this song'); };
+$('pStop').onclick = () => stopShow('STOP pressed');
+$('tSkip').onclick = e => { e.stopPropagation(); skip(); };
+$('tPause').onclick = e => { e.stopPropagation(); setPause(!PAUSED); };
+$('tDrop').onclick = e => { e.stopPropagation(); triggerEvent(); };
+$('tStop').onclick = e => { e.stopPropagation(); stopShow('STOP pressed'); };
+$('tOrig').onclick = e => { e.stopPropagation(); LAY.original = !LAY.original; e.target.textContent = LAY.original ? 'ORIGINAL' : 'CINEMATIC'; };
+document.querySelectorAll('#tools [data-l]').forEach(btn => btn.onclick = e => { e.stopPropagation(); const k = btn.dataset.l; LAY[k] = !LAY[k]; btn.classList.toggle('off', !LAY[k]); log(k + (LAY[k] ? ' on' : ' off')); });
+$('mPause').onclick = () => setPause(!PAUSED);
+$('mSkip').onclick = () => skip();
+$('mDrop').onclick = () => triggerEvent();
+$('mStop').onclick = () => stopShow('STOP pressed');
+$('mStopAfter').onchange = e => { Q.stopAfterThis = e.target.checked; };
+function updateManualUI(){
+  if (showMode !== 'manual') return;
+  $('nowPlaying').textContent = PL.cur ? 'Now: ' + PL.cur.song.title : '';
+  const box = $('mQueue'); box.innerHTML = '';
+  Q.order.forEach((id, i) => { const s = songById(id); if (!s) return; const d = document.createElement('div'); d.className = 'item';
+    d.innerHTML = '<div class="t">' + (i === Q.idx ? '▶ ' : '') + esc(s.title) + '</div>';
+    const b = document.createElement('button'); b.textContent = 'Play now'; b.onclick = () => playNow(i); d.appendChild(b); box.appendChild(d); });
+}
+async function playNow(i){
+  if (!running || PL.switching) return;
+  const sid = SESSION; PL.switching = true;
+  try {
+    log('operator: play now #' + (i + 1));
+    if (PL.prepP){ try { await PL.prepP; } catch(e){} }
+    if (PL.next){ freeURL(PL.next.url); freeURL(PL.next.imgURL); PL.next = null; }
+    const pr = await nextPlayableIn(Q.order, i); if (!pr || sid !== SESSION){ if (pr){ freeURL(pr.url); freeURL(pr.imgURL); } return; }
+    userStop = true; A.el.pause(); PL.tEnded = performance.now();
+    try { await startSong(pr, 0); } catch(e){ userStop = false; log('play now failed: ' + e.name); }
+  } finally { if (sid === SESSION) PL.switching = false; }
+}
+
+/* ================= BENCHMARK (one tap, 60 s, synthetic media) + BROADCAST CHECK ================= */
+async function synthSong(seconds, bpm, withKick, breakAt, dropAt){
+  const sr = 44100, oc = new OfflineAudioContext(2, sr*seconds, sr), beat = 60/bpm, out = oc.createGain(); out.gain.value = 0.9;
+  const comp = oc.createDynamicsCompressor(); out.connect(comp); comp.connect(oc.destination);
+  for (let t = 0; t < seconds; t += beat){
+    const inBreak = breakAt && t >= breakAt && t < dropAt;
+    if (withKick && !inBreak){ const o = oc.createOscillator(), g = oc.createGain(); o.frequency.setValueAtTime(140, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.12);
+      g.gain.setValueAtTime(t >= dropAt ? 1.0 : 0.85, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.35); o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4);
+      const b = oc.createOscillator(), bg = oc.createGain(); b.type = 'sawtooth'; b.frequency.value = 55; bg.gain.setValueAtTime(0.18, t + beat/2); bg.gain.exponentialRampToValueAtTime(0.001, t + beat*0.95);
+      const lp = oc.createBiquadFilter(); lp.frequency.value = 400; b.connect(lp); lp.connect(bg); bg.connect(out); b.start(t + beat/2); b.stop(t + beat); }
+  }
+  const pad = oc.createOscillator(), pg = oc.createGain(); pad.type = 'triangle'; pad.frequency.value = 220; pg.gain.value = withKick ? 0.05 : 0.18; pad.connect(pg); pg.connect(out); pad.start(0); pad.stop(seconds);
+  if (!withKick){ const p2 = oc.createOscillator(), g2 = oc.createGain(); p2.frequency.value = 330; g2.gain.setValueAtTime(0.02, 0); g2.gain.linearRampToValueAtTime(0.16, seconds*0.7); g2.gain.linearRampToValueAtTime(0.04, seconds); p2.connect(g2); g2.connect(out); p2.start(0); p2.stop(seconds); }
+  const buf = await oc.startRendering();
+  return new Blob([wavEncode(buf)], { type:'audio/wav' });
+}
+function wavEncode(buf){
+  const ch = buf.numberOfChannels, n = buf.length, ab = new ArrayBuffer(44 + n*ch*2), v = new DataView(ab);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n*ch*2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+  v.setUint32(24, buf.sampleRate, true); v.setUint32(28, buf.sampleRate*ch*2, true); v.setUint16(32, ch*2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n*ch*2, true);
+  const chans = []; for (let c = 0; c < ch; c++) chans.push(buf.getChannelData(c));
+  let o = 44; for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++){ const s = Math.max(-1, Math.min(1, chans[c][i])); v.setInt16(o, s < 0 ? s*0x8000 : s*0x7fff, true); o += 2; }
+  return ab;
+}
+function synthArt(){
+  const c = document.createElement('canvas'); c.width = 1280; c.height = 720; const g = c.getContext('2d');
+  const sky = g.createLinearGradient(0, 0, 0, 470); sky.addColorStop(0, '#1b1422'); sky.addColorStop(1, '#6a4a2a'); g.fillStyle = sky; g.fillRect(0, 0, 1280, 470);
+  const gr = g.createLinearGradient(0, 470, 0, 720); gr.addColorStop(0, '#2a2016'); gr.addColorStop(1, '#0b0906'); g.fillStyle = gr; g.fillRect(0, 470, 1280, 250);
+  g.fillStyle = '#f3c77a'; g.beginPath(); g.arc(900, 220, 60, 0, 6.283); g.fill();
+  g.fillStyle = '#e9d3a0'; g.font = '300 64px sans-serif'; g.fillText('BENCHMARK', 80, 640);
+  return new Promise(r => c.toBlob(b => r(b), 'image/jpeg', 0.9));
+}
+async function benchmark(){
+  if (running) return;
+  setMsg('Benchmark: generating test media...');
+  const s1 = await synthSong(36, 128, true, 14, 24), s2 = await synthSong(22, 100, false, 0, 0), art = await synthArt();
+  const tmp = [{ id:'bench1', title:'Benchmark · techno 128 BPM', file:null, blob:s1, artworkIds:['benchA'], cues:'', scene:'auto' },
+               { id:'bench2', title:'Benchmark · ballad (no kick)', file:null, blob:s2, artworkIds:['benchA'], cues:'', scene:'auto' }];
+  const art0 = { id:'benchA', name:'bench.jpg', blob:art };
+  BENCH_MEDIA = { songs:tmp, art:art0 };
+  probeOn = true; PRB.ev = []; PRB.rev = [];
+  const stats = {};
+  BENCH = { done: rep => { const ok = (c, t) => (c ? 'PASS ' : 'FAIL ') + t;
+    const p95 = (() => { const a = Array.from(ftimes).filter(x => x > 0).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length*0.95)] : 0; })();
+    const res = [ok(p95 <= 36, 'frame p95 ' + p95.toFixed(0) + ' ms (<= 36)'), ok(st.glErrors === 0, 'GL errors ' + st.glErrors),
+      ok(st.glLost === 1 && st.glRestored === 1, 'forced context loss in THIS session recovered (lost ' + st.glLost + ', restored ' + st.glRestored + ')'), ok(st.stalls - st.swapWaits + st.errors === 0, 'audio stalls/errors during playback ' + (st.stalls - st.swapWaits + st.errors) + ' (loading waits at song switches: ' + st.swapWaits + ')'),
+      ok(stats.bpm && Math.abs(stats.bpm - 128)/128 <= 0.02, 'tempo detected ' + (stats.bpm ? stats.bpm.toFixed(1) : '-') + ' BPM (128 ± 2 %)'),
+      ok(stats.drop && Math.abs(stats.drop - 24) <= 1.0, 'automatic drop at ' + (stats.drop ? stats.drop.toFixed(2) + ' s' : 'none') + ' (expected 24.0 ± 1.0 s)'),
+      ok(!stats.extraDrops, 'no extra automatic drops (' + (stats.extraDrops || 0) + ')'),
+      ok(st.gaps.length >= 1 && Math.max(...st.gaps) < 500, 'song transition gap ' + (st.gaps.length ? Math.max(...st.gaps).toFixed(0) + ' ms' : 'none') + ' (< 500)'),
+      ok(st.flashMax <= 3 && st.redFlashMax <= 3, 'flash safety ' + st.flashMax + ' / red ' + st.redFlashMax + ' per s (<= 3)')];
+    const txt = 'BENCHMARK RESULT\n' + res.join('\n') + '\n\n' + rep;
+    $('report').textContent = txt; lastReport = txt; BENCH = null; BENCH_MEDIA = null; probeOn = false; BENCH_RESULT = res; setMsg('Benchmark finished.'); } };
+  BENCH.stats = stats;
+  const ok = await begin('bench', { src:'__bench', order:['bench1', 'bench2'], repeat:false, shuffle:false, stopMode:'none', quality:'auto' });
+  if (!ok){ BENCH = null; BENCH_MEDIA = null; probeOn = false; return; }
+  later(() => { if (running && G && G.lose){ log('benchmark: forced context loss'); const ext = G.lose; ext.loseContext(); later(() => { try { ext.restoreContext(); } catch(e){} }, 1500); } }, 30000);
+  const watch = every(() => { if (!running){ cancel(watch); return; }
+    if (PL.cur && PL.cur.id === 'bench1'){ if (F.bpm) stats.bpm = F.bpm; } if (PL.cur){ const n = D.drops.filter(x => !x.test).length; stats.extraDrops = Math.max(stats.extraDrops || 0, PL.cur.id === 'bench1' ? n - 1 : n); } }, 500);
+}
+let BENCH_MEDIA = null, BENCH_RESULT = null;
+async function broadcastCheck(){
+  if (running) return;
+  document.body.classList.add('onair'); await goFullscreen();
+  $('calib').hidden = false;
+  const ac = new AudioContext(), o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner();
+  o.frequency.value = 880; g.gain.value = 0.12; o.connect(g); g.connect(p); p.connect(ac.destination); o.start();
+  for (let i = 0; i < 8; i++){ const left = i % 2 === 0; p.pan.value = left ? -1 : 1; $('cL').classList.toggle('on', left); $('cR').classList.toggle('on', !left); await sleep(1000); }
+  o.stop(); await ac.close(); $('calib').hidden = true; document.body.classList.remove('onair');
+  try { if (document.fullscreenElement) await document.exitFullscreen(); } catch(e){}
+  setMsg('Broadcast check done: on YouTube you should have seen all four corner labels, and heard the tone move LEFT/RIGHT matching the labels.');
+}
+
+/* ================= CONTROL ROOM UI ================= */
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('sel', x === b));
+  document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== b.dataset.tab);
+  if (b.dataset.tab === 'system') sysInfo();
+});
+$('inten').oninput = () => { $('intenV').textContent = (+$('inten').value).toFixed(2); };
+$('stopMode').onchange = () => { $('stopN').hidden = $('stopMode').value !== 'songs'; $('stopT').hidden = $('stopMode').value !== 'time'; };
+$('imp').onchange = e => { const f = Array.from(e.target.files || []); e.target.value = ''; if (f.length) importFiles(f); };
+$('search').oninput = () => renderLibrary();
+async function refreshUI(){
+  const sel = $('srcList'), cur = sel.value;
+  sel.innerHTML = '<option value="all">Whole library (' + LIB.songs.length + ' songs)</option>' + LIB.playlists.map(p => '<option value="' + p.id + '">' + esc(p.name) + ' (' + p.songIds.length + ')</option>').join('');
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  renderLibrary(); renderPlaylists();
+  const si = await storageInfo();
+  $('stor').textContent = ' · ' + LIB.songs.length + ' songs · ' + LIB.arts.length + ' artworks · storage ' + (si.usage/1048576).toFixed(0) + ' MB of ' + (si.quota/1073741824).toFixed(1) + ' GB' + (si.persisted ? ' · persistent' : ' · NOT persistent');
+}
+async function thumbFor(art){
+  if (!art) return '';
+  if (LIB.thumbs.has(art.id)) return LIB.thumbs.get(art.id);
+  const sc = await dbGet('scenes', art.sha + '|t0'); const t = sc && sc.thumb ? sc.thumb : ''; LIB.thumbs.set(art.id, t); return t;
+}
+async function renderLibrary(){
+  const box = $('libList'), q = ($('search').value || '').toLowerCase();
+  const list = LIB.songs.filter(s => !q || s.title.toLowerCase().includes(q));
+  $('libCount').textContent = list.length + ' / ' + LIB.songs.length;
+  box.innerHTML = '';
+  for (const s of list){
+    const a = artById(s.artworkIds[0]); const d = document.createElement('div'); d.className = 'item';
+    const img = document.createElement('img'); img.src = (await thumbFor(a)) || ''; d.appendChild(img);
+    const t = document.createElement('div'); t.className = 't';
+    t.innerHTML = esc(s.title) + '<small>' + (s.duration > 0 ? fmt(s.duration) : (s.unplayable ? '<span class="bad">cannot be decoded</span>' : '?')) + ' · ' + (a ? esc(a.name) : 'no artwork (universal gradient)') + '</small>';
+    d.appendChild(t);
+    const as = document.createElement('select'); as.innerHTML = '<option value="">(no artwork)</option>' + LIB.arts.map(x => '<option value="' + x.id + '"' + (x.id === s.artworkIds[0] ? ' selected' : '') + '>' + esc(x.name) + '</option>').join('');
+    as.onchange = async () => { s.artworkIds = as.value ? [as.value] : []; await dbPut('songs', s); renderLibrary(); };
+    const sc = document.createElement('select'); sc.innerHTML = '<option value="auto">Scene: Universal</option><option value="gravity">Scene: Gravity Collapse</option>'; sc.value = s.scene || 'auto';
+    sc.onchange = async () => { s.scene = sc.value; await dbPut('songs', s); };
+    const cu = document.createElement('input'); cu.placeholder = 'cues e.g. 0:48'; cu.value = s.cues || ''; cu.style.width = '110px';
+    cu.onchange = async () => { s.cues = cu.value; await dbPut('songs', s); };
+    const del = document.createElement('button'); del.textContent = '✕'; del.className = 'stop';
+    del.onclick = async () => { if (!confirm('Remove "' + s.title + '" from the library?')) return; await fsRemove(s.file); await dbDel('songs', s.id);
+      for (const p of LIB.playlists){ if (p.songIds.includes(s.id)){ p.songIds = p.songIds.filter(x => x !== s.id); await dbPut('playlists', p); } }
+      await loadLibrary(); refreshUI(); };
+    d.append(as, sc, cu, del); box.appendChild(d);
+  }
+}
+function curPlaylist(){ return LIB.playlists.find(p => p.id === $('plSel').value); }
+function renderPlaylists(){
+  const sel = $('plSel'), cur = sel.value;
+  sel.innerHTML = LIB.playlists.length ? LIB.playlists.map(p => '<option value="' + p.id + '">' + esc(p.name) + '</option>').join('') : '<option value="">(no playlists yet)</option>';
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  $('plAddSel').innerHTML = LIB.songs.map(s => '<option value="' + s.id + '">' + esc(s.title) + '</option>').join('');
+  const p = curPlaylist(), box = $('plList'); box.innerHTML = '';
+  if (!p) return;
+  p.songIds.forEach((id, i) => { const s = songById(id); if (!s) return; const d = document.createElement('div'); d.className = 'item';
+    d.innerHTML = '<div class="t">' + (i + 1) + '. ' + esc(s.title) + '</div>';
+    const mk = (txt, fn) => { const b = document.createElement('button'); b.textContent = txt; b.onclick = fn; d.appendChild(b); };
+    mk('▲', () => movePl(p, i, -1)); mk('▼', () => movePl(p, i, 1)); mk('✕', async () => { p.songIds.splice(i, 1); await dbPut('playlists', p); refreshUI(); });
+    box.appendChild(d); });
+}
+async function movePl(p, i, dlt){ const j = i + dlt; if (j < 0 || j >= p.songIds.length) return; [p.songIds[i], p.songIds[j]] = [p.songIds[j], p.songIds[i]]; await dbPut('playlists', p); renderPlaylists(); }
+$('plSel').onchange = () => renderPlaylists();
+$('plNew').onclick = async () => { const n = prompt('Playlist name', 'Live set'); if (!n) return; const p = { id:'p_' + Date.now().toString(36), name:n, songIds:[] }; await dbPut('playlists', p); await loadLibrary(); $('plSel').value = p.id; refreshUI(); };
+$('plRen').onclick = async () => { const p = curPlaylist(); if (!p) return; const n = prompt('New name', p.name); if (!n) return; p.name = n; await dbPut('playlists', p); await loadLibrary(); refreshUI(); };
+$('plDel').onclick = async () => { const p = curPlaylist(); if (!p || !confirm('Delete playlist "' + p.name + '"? (songs stay in the library)')) return; await dbDel('playlists', p.id); await loadLibrary(); refreshUI(); };
+$('plAdd').onclick = async () => { const p = curPlaylist(); if (!p) return; p.songIds.push($('plAddSel').value); await dbPut('playlists', p); refreshUI(); };
+$('plAddAll').onclick = async () => { const p = curPlaylist(); if (!p) return; LIB.songs.forEach(s => { if (!p.songIds.includes(s.id)) p.songIds.push(s.id); }); await dbPut('playlists', p); refreshUI(); };
+async function preflight(mode){
+  const ids = sourceSongIds($('srcList').value), lines = [];
+  let ok = true;
+  if (!ids.length){ lines.push('✗ the selected playlist is empty'); ok = false; }
+  let missing = 0; for (const id of ids){ const s = songById(id); try { await fsRead(s.file); } catch(e){ missing++; } }
+  if (missing) lines.push('! ' + missing + ' file(s) missing: they will be skipped automatically');
+  if (ids.length && missing === ids.length){ lines.push('✗ no playable files'); ok = false; }
+  const noArt = ids.filter(id => !songById(id).artworkIds.length).length; if (noArt) lines.push('· ' + noArt + ' song(s) without artwork: universal gradient');
+  const si = await storageInfo(); if (!si.persisted) lines.push('! storage is not persistent (System → Request persistent storage)');
+  if (!isSecureContext) lines.push('! not a secure origin: wake lock will fail (use the https GitHub Pages address)');
+  if (!('wakeLock' in navigator)) lines.push('! wake lock not supported in this browser');
+  lines.unshift(ok ? '✓ pre-flight passed (' + ids.length + ' songs)' : '✗ pre-flight failed');
+  $('preflight').hidden = false; $('preflight').textContent = lines.join('\n');
+  return ok;
+}
+$('bAuto').onclick = async () => { if (await preflight('show')) begin('show'); };
+$('bManual').onclick = async () => { if (await preflight('manual')) begin('manual'); };
+$('bPreview').onclick = async () => { if (await preflight('preview')) begin('preview'); };
+$('bBench').onclick = () => benchmark();
+$('bCheck').onclick = () => broadcastCheck();
+$('bPersist').onclick = async () => { try { const g = await navigator.storage.persist(); setMsg(g ? 'Persistent storage granted.' : 'Chrome did not grant persistent storage yet (it is granted automatically for installed or frequently used sites).'); } catch(e){ setMsg('Not supported: ' + e.message); } refreshUI(); sysInfo(); };
+$('bExport').onclick = async () => {
+  const data = { app:'desync-live-studio', schema:SCHEMA, version:VERSION, exported:new Date().toISOString(),
+    songs:await dbAll('songs'), artworks:await dbAll('artworks'), playlists:await dbAll('playlists'),
+    scenes:(await dbAll('scenes')).map(s => Object.assign({}, s, { thumb:undefined })) };
+  const u = mkURL(new Blob([JSON.stringify(data)], { type:'application/json' }));
+  const a = document.createElement('a'); a.href = u; a.download = 'desync-library-backup-' + new Date().toISOString().slice(0, 10) + '.json'; a.click(); later(() => freeURL(u), 5000);
+  await dbPut('meta', { key:'lastBackup', at:Date.now() });
+  setMsg('Backup saved to Downloads. It contains the library, playlists and settings (not the audio/image files themselves; keep your originals).');
+};
+$('bImport').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+  try { const d = JSON.parse(await f.text()); if (d.app !== 'desync-live-studio') throw new Error('not a DESYNC backup');
+    for (const s of d.songs || []) if (!songById(s.id)) await dbPut('songs', s);
+    for (const a of d.artworks || []) if (!artById(a.id)) await dbPut('artworks', a);
+    for (const p of d.playlists || []) await dbPut('playlists', p);
+    for (const sc of d.scenes || []) if (sc && sc.key && !(await dbGet('scenes', sc.key))) await dbPut('scenes', sc);
+    await loadLibrary(); refreshUI(); setMsg('Backup restored. Songs whose files are not on this tablet will be skipped until you import the files again.'); }
+  catch(err){ setMsg('Restore failed: ' + err.message); }
+};
+async function sysInfo(){
+  const si = await storageInfo(), m = await dbGet('meta', 'lastBackup');
+  $('sysInfo').textContent = 'version ' + VERSION + ' · schema ' + SCHEMA + ' · storage ' + FS.mode + '\n' +
+    'used ' + (si.usage/1048576).toFixed(1) + ' MB of ' + (si.quota/1073741824).toFixed(2) + ' GB · persistent ' + (si.persisted ? 'yes' : 'NO') + '\n' +
+    'secure ' + (isSecureContext ? 'yes' : 'NO') + ' · WebGL2 ' + (!!document.createElement('canvas').getContext('webgl2') ? 'yes' : 'NO') + ' · wake lock ' + ('wakeLock' in navigator ? 'yes' : 'no') + ' · DPR ' + devicePixelRatio + '\n' +
+    'last backup ' + (m ? new Date(m.at).toLocaleString() : 'never') + (m && Date.now() - m.at < 14*864e5 ? '' : '  ← please export a backup');
+  $('lastLog').textContent = (lastReport || 'no session yet') + '\n\n--- session log ---\n' + fullLog.slice(-60).join('\n');
+}
+
+/* ================= STARTUP ================= */
+(async function boot(){
+  try { await idbOpen(); await fsInit(); await loadLibrary(); }
+  catch(e){ setMsg('Library storage failed to open (' + e.message + '). Playback of new imports may not persist.'); }
+  await refreshUI();
+  const j = journalRead(); if (j) offerResume(j);
+  window.DS = { LIB, Q, PL, D, F, st, RES, resCounts, begin, stopShow, skip, setPause, importFiles, loadLibrary, refreshUI, dbAll, dbPut, dbDel, fsRemove,
+    journalRead, benchmark, get running(){ return running; }, get A(){ return A; }, get G(){ return G; }, get glOK(){ return glOK; }, get BENCH_RESULT(){ return BENCH_RESULT; },
+    get lastReport(){ return lastReport; }, PRB, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog };
+})();
+</script>
+</body>
+</html>
