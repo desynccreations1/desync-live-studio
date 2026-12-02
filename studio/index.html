@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#000000">
 <title>DESYNC LIVE STUDIO</title>
 <!--
-  DESYNC LIVE STUDIO · M1 · M1.1 1.1.1
+  DESYNC LIVE STUDIO · M1 · M1.1 1.1.2
   One engine for every song and artwork. Auto DJ, Manual DJ, Library, Broadcast view.
   - Audio: the A2.1 graph (element -> song gain -> bus -> analyser -> destination, L/R splitter) and its
     recovery logic are preserved; only the 'ended' callback now advances the queue.
@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.1</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.2</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -173,7 +173,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.1 1.1.1';
+const VERSION = 'M1.1 1.1.2';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -251,6 +251,7 @@ function buildAudio(loop){
 const F = { bassN:0, midN:0, highN:0, trans:0, lo:[0,0,0], hi:[-300,-300,-300], n:0,
   Es:0, E1:0, E8:0, E30:0, S:0.5, lift:0, energy:0, bS:0, b30:0, hS:0, h8:0,
   kEnv:0, kMin:1, kMax:0, kArmed:true, kLast:-1e9, kStr:0, kicks:0, ioi:[], bpm:0, conf:0, mod:1, kPulse:0, bPulse:0, groove:0,
+  kt:[], kw:[], offN:0, period:0, anchor:0, locked:false, beatT:-1e9, beats:0, beatK:-1e9, bStr:0, chunkMs:0, tdSig:0, tdT:0, lat:0, visOff:0, fitR:0,
   lastBT:0, fr:null, td:null };
 function bandP(fr, i0, i1){ let s = 0; for (let i = i0; i < i1; i++){ const v = fr[i]; if (v > -200) s += Math.pow(10, v/10); } return s; }
 function anormDb(i, x, dt){                          // adaptive range in dB: instant min/max, slow relax
@@ -259,10 +260,59 @@ function anormDb(i, x, dt){                          // adaptive range in dB: in
   F.hi[i] = x > F.hi[i] ? x : F.hi[i] + (x - F.hi[i])*kDn;
   return clamp((x - F.lo[i]) / Math.max(F.hi[i] - F.lo[i], 6), 0, 1);
 }
+/* M1.1 1.1.2 · tempo from on-grid kick times (seconds).
+   1) phase-coherence search 85-180 BPM: every kick votes for the beat phase it implies; the tempo whose votes
+      agree best wins. Late timestamps (Android renders audio in ~85 ms chunks), a missed kick or an extra kick
+      only spread the votes a little, so the true tempo still wins.
+   2) least-squares grid fit: kick i is beat n_i = round((t_i - t_0)/p); the slope of t against n is the period,
+      the intercept is the beat phase (anchor) used by the beat clock.
+   Pure function: unit-tested outside the browser. */
+function tempoFit(ts, ws){
+  const n = ts.length; if (n < 5) return null;
+  const t0 = ts[0], TAU = 6.283185307179586, W = i => ws ? ws[i] : 1;
+  const coh = p => { let c = 0, s = 0; for (let i = 0; i < n; i++){ const ph = TAU*(ts[i] - t0)/p; c += Math.cos(ph); s += Math.sin(ph); } return Math.hypot(c, s)/n; };
+  // a kick on every beat -> coherent at the beat period. Kicks mixed with detected off-beat bass notes (techno!) ->
+  // coherent only at HALF the period; then the beat grid is the half-grid whose hits are stronger.
+  let best = -1, bp = 0, half = false;
+  for (let b = 85; b <= 180.001; b += 0.25){
+    const p = 60/b, R1 = coh(p);
+    const sc = R1 >= 0.55 ? R1 : Math.max(R1, 0.9*coh(p/2));
+    if (sc > best + 1e-9){ best = sc; bp = p; half = sc > R1 + 1e-9; }
+  }
+  // octave guard: off-beat accents can make double tempo look coherent; if half the tempo explains the kicks
+  // almost as well, it is the real one (true fast four-on-the-floor gives ~0 coherence at half tempo)
+  if (!half && 60/bp >= 170){ const R2 = coh(bp*2); if (R2 >= 0.6*best){ best = R2; bp *= 2; } }
+  const ref = g => { let c = 0, s2 = 0; for (let i = 0; i < n; i++){ const ph = TAU*(ts[i] - t0)/g; c += Math.cos(ph); s2 += Math.sin(ph); } return t0 + Math.atan2(s2, c)/TAU*g; };
+  // strong/weak alternation on the chosen grid (kick, off-beat bass, kick, ...) = the beat is twice as long
+  if (!half && 60/bp/2 >= 85){ const sw = [0, 0], sn = [0, 0], r0 = ref(bp);
+    for (let i = 0; i < n; i++){ const x = (ts[i] - r0)/bp, k = Math.round(x); if (Math.abs(x - k) < 0.25){ const q = ((k % 2) + 2) % 2; sw[q] += W(i); sn[q]++; } }
+    const avg = sw.map((w, q) => w/Math.max(1, sn[q]));
+    if (Math.min(sn[0], sn[1]) >= 0.2*(sn[0] + sn[1]) && Math.max(avg[0], avg[1]) > 1.45*Math.min(avg[0], avg[1])){ half = true; bp *= 2; } }
+  const tr = ref(half ? bp/2 : bp);                             // reference time on the grid (its mean phase, not the first kick)
+  let par = 0;
+  if (half){ const sw = [0, 0];
+    for (let i = 0; i < n; i++){ const x = (ts[i] - tr)/(bp/2), k = Math.round(x); if (Math.abs(x - k) < 0.25) sw[((k % 2) + 2) % 2] += W(i); }
+    par = sw[1] > sw[0] ? 1 : 0; }
+  let m = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+  for (let i = 0; i < n; i++){
+    let k;
+    if (half){ const x = (ts[i] - tr)/(bp/2), kk = Math.round(x); if (Math.abs(x - kk) > 0.25 || ((kk % 2) + 2) % 2 !== par) continue; k = (kk - par)/2; }
+    else { const x = (ts[i] - tr)/bp; k = Math.round(x); if (Math.abs(x - k) > 0.25) continue; }   // off-grid accent: not part of the grid
+    m++; sx += k; sy += ts[i]; sxx += k*k; sxy += k*ts[i];
+  }
+  let p = bp, a = tr + (half ? par*bp/2 : 0);
+  const den = m*sxx - sx*sx;
+  if (m >= 4 && den > 0){ p = (m*sxy - sx*sy)/den; a = (sy - p*sx)/m; }
+  if (!(p > 60/181 && p < 60/84)) { p = bp; a = tr; }
+  return { bpm: 60/p, period: p, anchor: a, R: best, n: m, half };
+}
 function beatTick(now){                             // called on every requestAnimationFrame tick
   if (!F.td) F.td = new Float32Array(A.an.fftSize);
   const dt = Math.min(0.1, Math.max(0.004, (now - (F.lastBT || now))/1000)); F.lastBT = now;
   const td = F.td; A.an.getFloatTimeDomainData(td);
+  // how often the analyser data actually changes = audio render chunk as seen by the page (diagnostic + timing offset)
+  const sig = td[td.length - 1] + td[td.length >> 1]*0.37 + td[17]*0.11;
+  if (sig !== F.tdSig && sig !== 0){ if (F.tdT) { const iv = now - F.tdT; if (iv < 400) F.chunkMs = F.chunkMs ? F.chunkMs + (iv - F.chunkMs)*0.05 : iv; } F.tdT = now; F.tdSig = sig; }
   const sr = A.ac.sampleRate, a = 1 - Math.exp(-2*Math.PI*120/sr);
   let y1 = 0, y2 = 0, s = 0, n = 0;
   for (let i = 0; i < td.length; i++){ y1 += a*(td[i] - y1); y2 += a*(y1 - y2); if (i >= 256){ s += y2*y2; n++; } }
@@ -273,18 +323,21 @@ function beatTick(now){                             // called on every requestAn
   const per = F.bpm > 0 ? 60000/F.bpm : 0;            // once the tempo is confident, ignore off-beat bass notes
   const gap = (F.conf > 0.6 && now - F.kLast < 3*per) ? Math.max(230, 0.7*per) : 230;
   F.mod = F.kMax / Math.max(F.kMin, 1e-5);           // low-band modulation depth: a drone/pad gives ~1, kicks give >> 1
-  const onGrid = now - F.kLast > gap;                  // confidence-based: a strong accent off the grid is still an event
-  if (F.kArmed && env > hiT && F.kMax > 0.004 && F.mod > 1.8 && now - F.kLast > 230 && (onGrid || env > 0.92*F.kMax)){
+  // 1.1.2: once the beat clock is locked, "on the grid" means on the clock's beat phase (an off-beat bass note can
+  // no longer steal the grid and push the next real kick out of it); before that, the interval gate decides.
+  let ph = 0; if (F.locked){ const x = (now/1000 - F.anchor)/F.period; ph = x - Math.round(x); }
+  const onGrid = F.locked ? Math.abs(ph) < 0.22 : now - F.kLast > gap;
+  if (F.kArmed && env > hiT && F.kMax > 0.004 && F.mod > 1.8 && now - (F.locked ? F.kGrid : F.kLast) > 230 && (onGrid || env > 0.92*F.kMax)){
     F.kArmed = false;
-    const ioi = (now - (F.kGrid || F.kLast))/1000;          // tempo uses on-grid kicks only; accents never skew it
-    if (onGrid){ F.kGrid = now; if (ioi > 0.25 && ioi < 1.5){ F.ioi.push(ioi); if (F.ioi.length > 16) F.ioi.shift(); } }
+    // tempo uses on-grid kick TIMES (not intervals): accents never skew it, chunk-quantised timestamps average out
+    if (onGrid){ F.kGrid = now; F.kt.push(now/1000); F.kw.push(env); while (F.kt.length > 24 || (F.kt.length && now/1000 - F.kt[0] > 12)){ F.kt.shift(); F.kw.shift(); } }
     F.kLast = now; F.kStr = clamp(env / Math.max(F.kMax, 1e-6), 0, 1); F.kicks++;
-    if (F.ioi.length >= 4){
-      const srt = F.ioi.slice().sort((x, y) => x - y), med = srt[srt.length >> 1];
-      const inl = F.ioi.filter(x => Math.abs(x/med - 1) < 0.1), m2 = inl.reduce((a, b) => a + b, 0) / Math.max(1, inl.length); let bpm = 60/(m2 || med); /* mean of inliers: no frame quantisation */ while (bpm < 85) bpm *= 2; while (bpm > 180) bpm /= 2;
-      const hits = F.ioi.filter(x => { const r = x/med; return Math.abs(r - Math.round(r)) < 0.08 && Math.round(r) >= 1; }).length;
-      F.bpm = bpm; F.conf = hits / F.ioi.length;
-    }
+    if (onGrid) F.bStr += (F.kStr - F.bStr)*0.3;
+    F.offN = onGrid ? 0 : (F.offN || 0) + 1;
+    if (F.offN >= 6){ F.kt = []; F.kw = []; F.conf = 0; F.period = 0; F.locked = false; F.offN = 0; }   // the grid moved (tempo change): relearn
+    const fit = onGrid ? tempoFit(F.kt, F.kw) : null;
+    if (fit){ F.bpm = fit.bpm; F.period = fit.period; F.anchor = fit.anchor; F.fitR = fit.R; F.conf = fit.R*Math.min(1, fit.n/8); }
+    if (!F.locked){ F.beatT = now; F.beats++; }          // no beat clock yet: the detected kick is the beat event
     onKick(now);
   } else if (!F.kArmed && env < loT) F.kArmed = true;
 }
@@ -306,7 +359,17 @@ function analyse(now, dt){
   const tk = (now - F.kLast)/1000;
   F.kPulse = Math.exp(-tk/0.11);
   const per = F.bpm > 0 ? 60/F.bpm : 0;              // tempo-locked pulse: keeps time briefly through a missed kick
-  F.bPulse = (F.conf > 0.55 && per > 0 && tk < 4*per) ? Math.exp(-((tk % per)/0.11)) : F.kPulse;
+  // beat clock: once the grid is confident the pulse comes from the fitted grid, not from late kick timestamps.
+  // visOff = detection delay (half an audio chunk + envelope) - output latency + one frame to the screen
+  F.lat = A.ac ? clamp((A.ac.outputLatency || A.ac.baseLatency || 0)*1000, 0, 250) : 0;
+  F.visOff = clamp(0.5*(F.chunkMs || 16) + 8 - F.lat + 16, -250, 120);
+  F.locked = F.conf > 0.6 && F.period > 0 && tk < 2.5*F.period;          // stops in breaks: a drop stays a surprise
+  if (F.locked){
+    const x = ((now + F.visOff)/1000 - F.anchor)/F.period, k = Math.floor(x), fr = x - k;
+    const bt = F.anchor + k*F.period;                                     // absolute beat time (the fit window slides, k does not persist)
+    if (bt > F.beatK + 0.5*F.period){ if (F.beatK > -1e8 && bt - F.beatK < 2.5*F.period){ F.beatT = now - fr*F.period*1000; F.beats++; } F.beatK = bt; }
+    F.bPulse = Math.exp(-fr*F.period/0.11);
+  } else { F.beatK = -1e9; F.bPulse = F.kPulse; }
   const grooveT = tk < Math.max(1.2, 2.2*per) ? 1 : 0;
   F.groove += (grooveT - F.groove)*(1 - Math.exp(-dt/(grooveT ? 0.5 : 1.2)));
   F.trans = Math.max(F.trans*Math.exp(-dt/0.15), F.kPulse*F.kStr);
@@ -628,7 +691,7 @@ const PROF = `float prof(float x){ return x <= 0.0 ? 0.0 : (1.0-exp(-5.0*x))*exp
 const VS_SH = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed; layout(location=2) in float aSize;
-uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uTravel, uOrbit, uInflow, uPortalR, uKick;
+uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uTravel, uOrbit, uInflow, uPortalR, uKick, uSzK;
 uniform vec3 uCamPos, uPortal; uniform vec2 uShake;
 out vec2 vLc; out float vDepth; out vec4 vSeed; out vec2 vTilt; out float vHit; out float vGlow; out vec2 vToL;
 ${PROF}
@@ -660,6 +723,7 @@ void main(){
     p = uPortal + vec3(cos(ang)*r, sin(ang)*r*0.7, -3.5*(1.0 - u) + 0.8*u);
     sz *= 0.6 * smoothstep(0.0, 0.12, u) * (1.0 - smoothstep(0.7, 1.0, u));
   }
+  sz *= uSzK;
   float c = uConv*(0.6 + 0.4*s.x);                          // accumulation: pulled toward the portal
   p = mix(p, uPortal + (p - uPortal)*0.4, c*0.85);
   p += normalize(p - uPortal + 1e-3) * uKick * (0.05 + 0.08*s.y);    // bass kick: rocks are pushed by the pressure wave
@@ -685,7 +749,14 @@ precision highp float;
 in vec2 vLc; in float vDepth; in vec4 vSeed; in vec2 vTilt; in float vHit; in float vGlow; in vec2 vToL;
 uniform sampler2D uArt, uNoise;
 uniform float uLight, uCore, uVortex; out vec4 o;
+uniform sampler2D uProt; uniform vec4 uCamV; uniform vec2 uRes; uniform float uArtAspect, uProtOn;
 void main(){
+  if (uProtOn > 0.5){
+    vec2 uv = gl_FragCoord.xy/uRes; float sa = uRes.x/uRes.y;
+    if (uArtAspect > sa) uv.x = (uv.x-0.5)*sa/uArtAspect + 0.5; else uv.y = (uv.y-0.5)*uArtAspect/sa + 0.5;
+    if (texture(uProt, (uv - 0.5)/uCamV.z + uCamV.xy).r > 0.12) discard;
+    vec2 sc = gl_FragCoord.xy/uRes; if (sc.y < 0.22 || sc.y > 0.84 || sc.x < 0.1 || sc.x > 0.9) discard;
+  }
   // convex silhouette from 5 half-planes; remember which face is nearest (for the bevel normal)
   float m = 1.0; vec2 en = vec2(0.0);
   for (int k = 0; k < 5; k++){
@@ -733,7 +804,7 @@ void main(){
   int fam = gl_VertexID % 4;
   vec3 s = aSeed.xyz; float t = uTime, vis = 1.0;
   vec3 p;
-  if (fam <= 1 || uPortalOn < 0.5){   // fast, light dust streams: wind + forward travel, recycled in a box
+  if (fam <= 1 || fract(s.y*7.31 + s.z*3.7) >= uPortalOn){   // fast, light dust streams (universal: 45 % of the vortex families stay weather): wind + forward travel, recycled in a box
     vec3 wind = normalize(uWind);
     vec3 lo = vec3(-14.0, -8.0, 1.0), hi = vec3(14.0, 8.0, 16.5);
     p = lo + mod(aHome + wind*uTravel*(1.4 + 2.2*s.x) - lo, hi - lo);
@@ -888,15 +959,16 @@ function render(now){
   const dS = Math.round(D.desync * 8), dD = Math.round(D.desync * 15);       // temporal desync per layer (frames)
   const rB = readRing(0), rS = readRing(dS), rD = readRing(dD);
   const camOn = LAY.camera, cine = CINE.on && !SCN.portal;
-  const cam = !camOn ? [0, 0, 0] : cine ? [(CINE.cx - 0.5)*7, -(CINE.cy - 0.5)*4.5, (CINE.z - 1)*14] : [D.cam[0], D.cam[1], D.cam[2]];   // particles share the camera: depth parallax
+  const cam = !camOn ? [0, 0, 0] : cine ? [(CINE.vcx - 0.5)*7, -(CINE.vcy - 0.5)*4.5, (CINE.z - 1)*14] : [D.cam[0], D.cam[1], D.cam[2]];   // particles share the camera: depth parallax
   const shk = camOn ? D.shake : [0, 0];
   const zoom = 1.0 + ((camOn || LAY.parallax) ? 0.04 : 0) + (camOn ? 0.03*D.conv : 0);
-  const env = LAY.env, vortex = (LAY.vortex && SCN.portal) ? D.vortex : 0;
+  const env = LAY.env, vortex = !LAY.vortex ? 0 : SCN.portal ? D.vortex : cine ? CINE.vort : 0;
   // portal in world space (matches the background mapping; depth 13)
-  const zP = 13, sc = SCENE;
+  const zP = 13, sc = cine ? [CINE.vs[0], CINE.vs[1], CINE.vs[2]*0.8] : SCENE;
   const portal = [(sc[0]-0.5)*2*zoom*zP*tn*asp, (0.5-sc[1])*2*zoom*zP*tn, zP], portalR = sc[2]*2*zoom*zP*tn;
+  if (cine){ portal[0] += cam[0]; portal[1] += cam[1]; portal[2] += cam[2]; }   // the vortex is fixed in the artwork, not on the screen
   const burst = (now - D.burstT)/1000;
-  const kick = F.kPulse * F.kStr * (0.4 + 0.6*F.bassN);
+  const kick = cine ? 2.4*CINE.kickP*(0.5 + 0.5*F.bassN) : F.kPulse * F.kStr * (0.4 + 0.6*F.bassN);   // 1.1.2: beat clock, 2.4x pressure
   gl.viewport(0, 0, W, H);
   // 1) background world: artwork + parallax + flow + vortex + fog + light
   gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
@@ -927,7 +999,7 @@ function render(now){
   if (LAY.original){ gl.bindVertexArray(null); return; }
   // 2) stone fragments sampled from the artwork (opaque, depth tested)
   gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT);
-  if (SCN.portal && LAY.debris){
+  if ((SCN.portal || (cine && LAY.vortex)) && LAY.debris){
   gl.useProgram(G.shd.p); gl.bindVertexArray(G.vaoSh); const u = G.shd.u;
   gl.uniform1f(u.uTime, t); gl.uniform1f(u.uDropDt, rS.dropDt); gl.uniform1f(u.uGrav, rS.gy); gl.uniform1f(u.uConv, rS.conv);
   gl.uniform1f(u.uExpl, D.expl); gl.uniform1f(u.uTan, tn); gl.uniform1f(u.uAspect, asp);
@@ -936,7 +1008,9 @@ function render(now){
   gl.uniform3f(u.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(u.uShake, shk[0], shk[1]);
   gl.uniform1f(u.uLight, env ? D.light : 1); gl.uniform1f(u.uCore, env ? D.core : 0); gl.uniform1f(u.uVortex, vortex);
   gl.uniform1i(u.uArt, 0); gl.uniform1i(u.uNoise, 1);
-  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nS);
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, G.tProt); gl.uniform1i(u.uProt, 3); gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1f(u.uProtOn, cine ? 1 : 0); gl.uniform1f(u.uSzK, cine ? CINE.shardK : 1); gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect); gl.uniform4f(u.uCamV, camOn ? CINE.vcx : 0.5, camOn ? CINE.vcy : 0.5, camOn ? CINE.z : 1.02, 0);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, cine ? Math.round(nS*0.5) : nS);
   }
   if (LAY.debris){
   // 3) dust (additive, depth-read only)
@@ -945,7 +1019,7 @@ function render(now){
   gl.uniform1f(v.uTime, t); gl.uniform1f(v.uDropDt, rD.dropDt); gl.uniform1f(v.uGrav, rD.gy); gl.uniform1f(v.uConv, rD.conv);
   gl.uniform1f(v.uExpl, D.expl); gl.uniform1f(v.uTan, tn); gl.uniform1f(v.uAspect, asp);
   gl.uniform1f(v.uTravel, rD.tr); gl.uniform1f(v.uOrbit, rD.orb); gl.uniform1f(v.uInflow, rD.inf); gl.uniform1f(v.uBurst, burst); gl.uniform1f(v.uKick, kick);
-  gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : 0); gl.uniform3f(v.uWind, ...((CINE.on && !SCN.portal) ? CINE.wind : [0.55, -0.12, -1.0])); gl.uniform1f(v.uPartGain, (CINE.on && !SCN.portal) ? 1.35 + 0.6*F.energy : 1.0); gl.uniform1f(v.uPtSize, (CINE.on && !SCN.portal) ? 1.0 + 1.3*(1 - F.groove) : 1.0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
+  gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : (cine && LAY.vortex) ? 0.55 : 0); gl.uniform3f(v.uWind, ...((CINE.on && !SCN.portal) ? CINE.wind : [0.55, -0.12, -1.0])); gl.uniform1f(v.uPartGain, (CINE.on && !SCN.portal) ? 1.35 + 0.6*F.energy : 1.0); gl.uniform1f(v.uPtSize, (CINE.on && !SCN.portal) ? 1.0 + 1.3*(1 - F.groove) : 1.0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
   gl.uniform1f(v.uPointScale, 11 * H / 810); gl.uniform1f(v.uHigh, rD.high); gl.uniform1f(v.uTrans, rD.trans); gl.uniform1f(v.uEnergy, rD.energy);
   gl.uniform1f(v.uLight, env ? D.light : 1); gl.uniform3f(v.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(v.uShake, shk[0], shk[1]);
   gl.drawArrays(gl.POINTS, 0, nD);
@@ -967,6 +1041,10 @@ function accentOf(img){
     for (let i = 0; i < d.length; i += 4) px.push([0.299*d[i] + 0.587*d[i+1] + 0.114*d[i+2], d[i], d[i+1], d[i+2]]);
     let ar = 0, ag = 0, ab = 0, al = 0; px.forEach(q => { ar += q[1]; ag += q[2]; ab += q[3]; al += q[0]; }); const np = px.length;
     SCN.avg = [ar/np/255, ag/np/255, ab/np/255]; SCN.lum = al/np/255;
+    // vortex centre: where the artwork's light gathers (brightest 8 %), kept central so it never sits on an edge
+    const idx = px.map((q, i) => [q[0], i]).sort((a, b) => b[0] - a[0]).slice(0, Math.max(1, px.length*0.08 | 0));
+    let fx = 0, fy = 0, fw = 0; idx.forEach(([l, i]) => { const cx0 = ((i % 64) + 0.5)/64 - 0.5, cy0 = (((i/64) | 0) + 0.5)/36 - 0.5, w = l*l*Math.exp(-(cx0*cx0 + cy0*cy0)/0.06); fx += w*((i % 64) + 0.5)/64; fy += w*(((i/64) | 0) + 0.5)/36; fw += w; });
+    SCN.focus = fw > 0 ? [clamp(fx/fw, 0.33, 0.67), clamp(fy/fw, 0.3, 0.68)] : [0.5, 0.45];
     px.sort((a, b) => b[0] - a[0]); const top = px.slice(0, Math.max(1, px.length/10 | 0));
     let r = 0, gg = 0, b = 0; top.forEach(p => { r += p[1]; gg += p[2]; b += p[3]; });
     const m = Math.max(r, gg, b, 1); return [r/m, gg/m, b/m];
@@ -1013,6 +1091,7 @@ uniform sampler2D uArt, uNoise, uProt;
 uniform vec2 uRes, uHazeDir; uniform vec4 uCamV; uniform vec3 uAccent;
 uniform float uArtAspect, uLight, uSat, uBloom, uBloomThr, uSweepPos, uSweepAng, uSweepAmt, uShimmer, uShimT,
               uHaze, uHazeT, uContrast, uWarm, uVig, uOriginal, uPulse;
+uniform vec3 uVC; uniform vec2 uWave, uShk; uniform float uVort, uVSw, uVIn, uVTw, uKickP, uFlash;
 out vec4 o;
 vec2 coverFit(vec2 a, float sa){
   if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
@@ -1047,15 +1126,49 @@ void main(){
   vec3 cc = clamp(col, 0.0, 1.0);
   col = mix(col, cc*cc*(3.0 - 2.0*cc), uContrast);
   col *= vec3(1.0 + uWarm, 1.0 + uWarm*0.25, 1.0 - uWarm);
-  col *= uLight * (1.0 + 0.05*uPulse);
+  col *= uLight * (1.0 + uPulse);                                    // beat light (amplitude set per tempo: WCAG-safe)
+  // 6. VORTEX (1.1.2): the Gravity Collapse vortex rebuilt from light, air and the artwork's own blurred colour.
+  //    Nothing in the artwork is bent: the swirl uses a heavily blurred copy, so faces, letters and edges stay intact.
+  vec2 vc = vec2(uVC.x, 1.0 - uVC.y);
+  vec2 dv = (a - vc) * vec2(uArtAspect, 1.0); float rr = length(dv) / uVC.z;
+  float ang = atan(dv.y, dv.x);
+  if (uVort > 0.001 && rr < 2.5){
+    float bands = smoothstep(0.35, 1.0, sin(ang*3.0 + log(rr + 0.03)*6.0 - uVSw));
+    vec3 vcol = uAccent;
+    if (rr < 1.35){                                                                     // the expensive part only inside the vortex
+      float m = (1.0 - smoothstep(0.5, 1.35, rr)) * smoothstep(0.0, 0.22, rr);
+      float tw = uVTw * (1.0 - min(rr/1.4, 1.0)) * 1.6 + uVSw*0.25;
+      float cs = cos(tw), sn = sin(tw);
+      vec2 dvr = vec2(cs*dv.x - sn*dv.y, sn*dv.x + cs*dv.y);
+      vec3 sw = textureLod(uArt, vc + dvr/vec2(uArtAspect, 1.0), 4.5).rgb;
+      float tun = textureLod(uNoise, vec2(ang*0.159155, 0.25/(rr + 0.12) + uVIn*0.35), 2.0).r;
+      float smoke = smoothstep(0.42, 0.8, tun);
+      vcol = mix(sw*1.5 + 0.03, uAccent, 0.35);
+      float e = uVort + 0.9*uKickP;
+      col += vcol * (bands*0.55 + smoke*0.85) * m * e * 0.42 * free;                  // spiral arms + smoke tunnel
+      col += sw * m * smoothstep(0.0, 1.0, uVort) * 0.18 * free;                       // the artwork's own light, swirling
+      col += uAccent * exp(-rr*rr*7.0) * (0.12*uVort + 0.45*uKickP + 0.8*uFlash) * free; // the core breathes on every beat
+    } else vcol = mix(wide*1.5 + 0.03, uAccent, 0.35);
+    float wf = (rr - uWave.x)/0.16;                                                     // kick pressure wave: a spiral-shaped
+    col += vcol * exp(-wf*wf) * uWave.y * (0.35 + 0.65*bands) * (1.0 - smoothstep(1.2, 2.5, rr)) * 0.55 * free;   // front, never a plain ring
+  }
+  if (uShk.y > 0.001){                                                                  // DROP: one torn shock front crosses the frame
+    float rs = rr * uVC.z;
+    float tear = textureLod(uNoise, vec2(ang*0.31831, rs*0.5 - uShk.x*0.3), 1.0).r;
+    float sf = (rs - uShk.x)/(0.035 + 0.03*tear);
+    col += (uAccent*0.7 + 0.3) * exp(-sf*sf) * uShk.y * (0.5 + 0.8*tear) * free;
+  }
   // 5. atmosphere: drifting volumetric haze through dark and quiet regions, coloured by the artwork itself
   float quiet = 1.0 - smoothstep(0.015, 0.09, abs(l - ls));
   float dark = 1.0 - smoothstep(0.30, 0.75, lw);
   vec2 hp = uv * vec2(sa, 1.0);
+  vec2 rdir = rr > 1e-3 ? dv/(rr*uVC.z) : vec2(0.0);
+  hp -= rdir * uKickP * 0.03 * exp(-rr*0.4);                       // the air is pushed outward by every kick
   float w = textureLod(uNoise, hp*0.10 + uHazeDir*uHazeT*0.6, 2.5).r;
   float f = textureLod(uNoise, hp*0.20 + vec2(w, w*0.6)*0.5 + uHazeDir*uHazeT, 2.0).g;
   float f2 = textureLod(uNoise, hp*0.38 - uHazeDir.yx*uHazeT*1.6 + 3.1, 2.0).r;
   float dens = smoothstep(0.40, 0.74, f*0.7 + f2*0.3) * (0.35 + 0.65*quiet) * (0.25 + 0.75*dark) * uHaze * free;
+  dens *= mix(1.0, smoothstep(0.25, 1.1, rr), 0.6*min(uVort, 1.0));   // the vortex eye stays clear
   vec3 hz = wide*1.7 + uAccent*0.10;
   col = mix(col, hz, clamp(dens*0.42, 0.0, 0.5));
   float d = length((uv - 0.5)*vec2(sa, 1.0));
@@ -1096,8 +1209,10 @@ function textMask(img){
   if (bx) out.box = { x0:bx.x0/W - 0.02, y0:bx.y0/H - 0.03, x1:(bx.x1 + 1)/W + 0.02, y1:(bx.y1 + 1)/H + 0.03 };
   return out;
 }
-const CINE = { on:false, seed:1, cx:0.5, cy:0.5, z:1.06, way:[], u:0, uSpeed:0, Sslow:0.5, jumpUntil:0, coolT:0, shimT:0, hazeT:0, sweepPos:-1.4, sweepSpd:0.05,
-  sweepAng:0.5, warmDir:1, part:'motes', wind:[0.6, -0.05, -0.6], box:null, zMax:1.08, bloom:0.3, prog:0, haze:0.6, swell:0 };
+const CINE = { on:false, seed:1, cx:0.5, cy:0.5, z:1.04, vx:0, vy:0, vz:0, shot:{ x:0.5, y:0.5, z:1.04 }, zSec:1.04, nextShot:0, coolT:0,
+  Sslow:0.5, shimT:0, hazeT:0, sweepPos:-1.4, sweepSpd:0.05, sweepAng:0.5, warmDir:1, part:'motes', wind:[0.6, -0.05, -0.6], box:null,
+  zMax:1.08, bloom:0.3, prog:0, haze:0.6, swell:0, rnd:Math.random, drift:[0, 0, 0, 0], lastDrop:-1, shots:0, cuts:0,
+  vcx:0.5, vcy:0.5, vc:[0.5, 0.45, 0.26], vs:[0.5, 0.45, 0.26], vort:0, vSw:0, vIn:0, vTw:0, kickP:0, shardK:0, wave:[0, 0], shk:[0, 0], flash:0, bl:0, beatAmp:0 };
 function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function hashStr(s){ let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 /* allowed view-centre range for a zoom: inside the image and keeping the detected typography fully in frame */
@@ -1110,52 +1225,106 @@ function camRange(z){
   return { x0:0.5 - rx, x1:0.5 + rx, y0:0.5 - ry, y1:0.5 + ry };
 }
 function cineInit(song, img, textInfo){
-  const rnd = mulberry(hashStr((song && song.id) || 'x') ^ 0x9e37);
+  const rnd = mulberry(hashStr((song && song.id) || 'x') ^ 0x9e37); CINE.rnd = rnd;
   CINE.box = textInfo && textInfo.box ? textInfo.box : null;
-  // the largest zoom that still keeps the typography in frame
-  CINE.zMax = 1/(1 - 2*Math.min(CROP_X, CROP_Y)) - 0.002;
-  CINE.way = [];
-  for (let k = 0; k < 7; k++){ const z = 1.03 + rnd()*(CINE.zMax - 1.03), r = camRange(z);
-    CINE.way.push({ z, x: r.x0 <= r.x1 ? r.x0 + rnd()*(r.x1 - r.x0) : 0.5, y: r.y0 <= r.y1 ? r.y0 + rnd()*(r.y1 - r.y0) : 0.5 }); }
-  CINE.way[0] = { z:Math.min(1.04, CINE.zMax), x:0.5, y:0.5 };
-  CINE.u = 0; CINE.uSpeed = 0.03; CINE.sweepAng = (rnd() - 0.5)*1.2 + (rnd() > 0.5 ? Math.PI : 0); CINE.sweepPos = -1.4; CINE.sweepSpd = 0.035 + rnd()*0.03;
+  CINE.zMax = 1/(1 - 2*Math.min(CROP_X, CROP_Y)) - 0.002;          // the largest zoom that keeps any typography in frame
+  CINE.sweepAng = (rnd() - 0.5)*1.2 + (rnd() > 0.5 ? Math.PI : 0); CINE.sweepPos = -1.4; CINE.sweepSpd = 0.035 + rnd()*0.03;
   CINE.warmDir = rnd() > 0.5 ? 1 : -1; CINE.hazeDir = [Math.cos(rnd()*6.283), Math.sin(rnd()*6.283)*0.35]; CINE.shimT = rnd()*100; CINE.hazeT = rnd()*50;
+  CINE.drift = [rnd()*6.283, rnd()*6.283, rnd()*6.283, rnd()*6.283];
   // particle character from the whole palette (not only the highlights): hot dark worlds -> embers, cool -> snow/frost, others -> motes of light
   const av = SCN.avg || [0.5, 0.5, 0.5], warm = av[0] - av[2], lum = SCN.lum || 0.4, sat = Math.max(...av) - Math.min(...av);
   CINE.part = (warm > 0.10 && lum < 0.36 && sat > 0.12) ? 'embers' : (warm < -0.03) ? 'snow' : 'motes';
   CINE.wind = CINE.part === 'embers' ? [0.15, 0.55, -0.35] : CINE.part === 'snow' ? [0.18, -0.5, -0.3] : [0.6, -0.05, -0.6];
-  CINE.Sslow = F.S; CINE.jumpUntil = 0; CINE.coolT = 0; CINE.swell = 0;
-  const w0 = CINE.way[0]; CINE.cx = w0.x; CINE.cy = w0.y; CINE.z = w0.z;
+  // vortex: centred where the artwork's light gathers; moved off any detected title
+  const f = (img && SCN.focus) ? SCN.focus.slice() : [0.5, 0.45], R = 0.26, b = CINE.box;
+  if (b && f[0] > b.x0 - 0.1 && f[0] < b.x1 + 0.1 && f[1] > b.y0 - 0.12 && f[1] < b.y1 + 0.12) f[1] = (b.y0 + b.y1)/2 > 0.5 ? clamp(b.y0 - 0.2, 0.3, 0.68) : clamp(b.y1 + 0.2, 0.3, 0.68);
+  CINE.vc = [f[0], f[1], R];
+  CINE.Sslow = F.S; CINE.coolT = 0; CINE.swell = 0; CINE.lastDrop = -1; CINE.vx = CINE.vy = CINE.vz = 0;
+  CINE.vSw = rnd()*10; CINE.vIn = rnd()*10; CINE.wave = [0, 0]; CINE.shk = [0, 0]; CINE.flash = 0; CINE.shots = 0; CINE.cuts = 0;
+  CINE.zSec = 1.035; CINE.shot = { x:0.5, y:0.5, z:CINE.zSec }; CINE.cx = CINE.vcx = 0.5; CINE.cy = CINE.vcy = 0.5; CINE.z = CINE.zSec;
+  CINE.nextShot = performance.now() + 9000 + rnd()*6000;
 }
-function catmull(p0, p1, p2, p3, t){ const t2 = t*t, t3 = t2*t; return 0.5*((2*p1) + (-p0 + p2)*t + (2*p0 - 5*p1 + 4*p2 - p3)*t2 + (-p0 + 3*p1 - 3*p2 + p3)*t3); }
+/* CAMERA (1.1.2): shots, not loops. A new framing is chosen only when something happens (a new section, a drop) or
+   after a long hold (18-30 s), always somewhere new, and reached with a critically damped spring - no overshoot, no
+   back-and-forth. Zoom belongs to the SECTION (wide when calm, closer when intense) and changes only when the section
+   does; between shots the camera only pans and drifts very slowly. A drop is a CUT to a close shot of the vortex. */
+function camShot(now, why){
+  const rnd = CINE.rnd, r = camRange(CINE.zSec);
+  const tx = 1 - CINE.vc[1];                                        // vortex in texture coordinates (y up)
+  let best = null, bd = -1;
+  for (let k = 0; k < 8; k++){                                      // the candidate farthest from where we are now
+    let x = r.x0 + rnd()*(r.x1 - r.x0), y = r.y0 + rnd()*(r.y1 - r.y0);
+    if (why === 'build'){ x = clamp(CINE.vc[0], r.x0, r.x1); y = clamp(tx, r.y0, r.y1); }
+    const dd = Math.hypot((x - CINE.cx)/Math.max(1e-3, r.x1 - r.x0 + 1e-3), (y - CINE.cy)/Math.max(1e-3, r.y1 - r.y0 + 1e-3));
+    if (dd > bd){ bd = dd; best = { x, y }; }
+  }
+  CINE.shot = { x:best.x, y:best.y, z:CINE.zSec }; CINE.shots++;
+  CINE.nextShot = now + 18000 + rnd()*12000;
+}
+function spring(x, v, target, w, dt){ const a = w*w*(target - x) - 2*w*v; v += a*dt; return [x + v*dt, v]; }
 function cineUpdate(now, dt){
-  if (!CINE.way.length) return;
   const kick = F.groove, tempo = F.bpm ? clamp((F.bpm - 70)/100, 0, 1) : 0.25, en = F.energy, hiF = F.highN;
-  const aft = D.aft || 0, acc = D.acc || 0;
-  // section change -> the camera travels to its next shot faster for a few seconds
+  const aft = D.aft || 0, acc = D.acc || 0, fast = F.bpm > 150 ? 0.5 : 1;
+  // ---- camera
   CINE.Sslow += (F.S - CINE.Sslow)*(1 - Math.exp(-dt/7));
-  if (Math.abs(F.S - CINE.Sslow) > 0.16 && now > CINE.coolT){ CINE.jumpUntil = now + 5000; CINE.coolT = now + 12000; }
-  const jump = now < CINE.jumpUntil ? 1 : 0;
-  const spT = 0.022 + 0.03*en + 0.02*tempo + 0.06*jump + 0.05*aft;
-  CINE.uSpeed += (spT - CINE.uSpeed)*(1 - Math.exp(-dt*0.8)); CINE.u += CINE.uSpeed*dt;
-  const n = CINE.way.length, i = Math.floor(CINE.u), t = CINE.u - i, P = k => CINE.way[((i + k) % n + n) % n];
-  const st = t*t*(3 - 2*t);
-  let z = catmull(P(-1).z, P(0).z, P(1).z, P(2).z, st), x = catmull(P(-1).x, P(0).x, P(1).x, P(2).x, st), y = catmull(P(-1).y, P(0).y, P(1).y, P(2).y, st);
-  z += 0.05*acc + 0.06*aft + 0.004*F.kPulse*kick*(F.bpm < 150 ? 1 : 0.5);          // push-in on builds, impact on climaxes, micro-move on kicks
-  z = clamp(z, 1.02, CINE.zMax); const r = camRange(z);
-  CINE.z = z; CINE.cx = r.x0 <= r.x1 ? clamp(x, r.x0, r.x1) : 0.5; CINE.cy = r.y0 <= r.y1 ? clamp(y, r.y0, r.y1) : 0.5;
-  // light: kick-driven music gets crisp accents, music without kicks gets slow swells
+  const zFor = s => 1.025 + (CINE.zMax - 0.004 - 1.025)*clamp((s - 0.3)/0.5, 0, 1);
+  if (Math.abs(F.S - CINE.Sslow) > 0.16 && now > CINE.coolT){ CINE.zSec = zFor(F.S); CINE.coolT = now + 12000; camShot(now, 'section'); }
+  else if (now > CINE.nextShot) camShot(now, 'hold');
+  if (acc > 0.05){ CINE.shot.z = lerp(CINE.zSec, CINE.zMax - 0.002, acc); if (acc > 0.3 && CINE.shot.why !== 'build'){ camShot(now, 'build'); CINE.shot.why = 'build'; } }
+  else CINE.shot.z = CINE.zSec;
+  const P = D.lastDropIdx;
+  if (P !== CINE.lastDrop){                                         // DROP: hard cut to a close shot of the vortex
+    if (P > CINE.lastDrop && D.dropDt >= 0 && D.dropDt < 1){
+      const z = CINE.zMax - 0.002, r = camRange(z);
+      CINE.z = z; CINE.cx = clamp(CINE.vc[0], r.x0, r.x1); CINE.cy = clamp(1 - CINE.vc[1], r.y0, r.y1); CINE.vx = CINE.vy = CINE.vz = 0;
+      CINE.zSec = zFor(Math.max(F.S, 0.6)); camShot(now, 'drop'); CINE.nextShot = now + 14000; CINE.cuts++;
+    }
+    CINE.lastDrop = P;
+  }
+  const wP = 2*Math.PI/(aft > 0.05 ? 14 : 9), wZ = 2*Math.PI/(aft > 0.05 ? 16 : 11);
+  [CINE.cx, CINE.vx] = spring(CINE.cx, CINE.vx, CINE.shot.x, wP, dt);
+  [CINE.cy, CINE.vy] = spring(CINE.cy, CINE.vy, CINE.shot.y, wP, dt);
+  [CINE.z, CINE.vz] = spring(CINE.z, CINE.vz, CINE.shot.z, wZ, dt);
+  CINE.z = clamp(CINE.z, 1.02, CINE.zMax);
+  const r = camRange(CINE.z), ts = now/1000, dr = CINE.drift;           // slow drift inside the shot (periods 70-150 s)
+  const dx = (Math.sin(ts*0.043 + dr[0])*0.6 + Math.sin(ts*0.071 + dr[1])*0.4)*0.25*(r.x1 - r.x0)/2;
+  const dy = (Math.sin(ts*0.051 + dr[2])*0.6 + Math.sin(ts*0.089 + dr[3])*0.4)*0.25*(r.y1 - r.y0)/2;
+  CINE.vcx = r.x0 <= r.x1 ? clamp(CINE.cx + dx, r.x0, r.x1) : 0.5; CINE.vcy = r.y0 <= r.y1 ? clamp(CINE.cy + dy, r.y0, r.y1) : 0.5;
+  CINE.cx = r.x0 <= r.x1 ? clamp(CINE.cx, r.x0, r.x1) : 0.5; CINE.cy = r.y0 <= r.y1 ? clamp(CINE.cy, r.y0, r.y1) : 0.5;
+  // ---- beat: one clock drives light, vortex core, swirl, pressure wave, particles and air (tempo-locked, latency-compensated)
+  const beat = F.bPulse * (0.55 + 0.45*F.bStr) * kick;
+  CINE.kickP = beat * fast * (1 - 0.6*acc);
+  const bAge = (now - F.beatT)/1000;
+  CINE.wave = (bAge >= 0 && bAge < 0.75 && kick > 0.3) ? [bAge*3.0, (1 - bAge/0.75)*(0.55 + 0.45*F.bStr)*kick*fast*(1 - 0.5*acc)] : [0, 0];
+  // beat light: <= 16 % brighter on each beat below 150 BPM (<= 3 beats/s, WCAG 2.3.1), half above; never during a build
+  CINE.bl = 0.16 * fast * beat * (1 - acc);
+  // ---- vortex: the director's Gravity Collapse dynamics (implosion on builds, flash + collapse on drops, recovery)
   CINE.swell += ((0.5 + F.lift*0.5) - CINE.swell)*(1 - Math.exp(-dt/1.5));
-  const accent = kick > 0.5 ? 0.22*F.kPulse*F.kStr*(F.bpm < 150 ? 1 : 0.6) : 0.18*CINE.swell;
-  CINE.bloom = 0.20 + 0.25*en + accent + 0.35*aft + 0.12*acc;
+  const style = kick > 0.5 ? 1 : 0.55 + 0.45*CINE.swell;            // ballads/orchestral: the vortex follows swells, not kicks
+  CINE.vort = style * (D.vortex + 0.25*kick*en);
+  CINE.shardK += (0.6*clamp((kick - 0.25)/0.6, 0, 1) - CINE.shardK)*(1 - Math.exp(-dt/2.5));   // debris only with a beat (none in ballads/breaks), shrinks smoothly
+  CINE.vTw = D.twist;
+  CINE.vSw += dt*(0.6*D.sp.sw + 0.3) + 3.2*beat*dt;                 // every beat throws the spiral forward
+  CINE.vIn = D.ph.inf;
+  const dd = D.dropDt;
+  CINE.shk = (dd >= 0 && dd < 1.8) ? [dd*1.25, Math.pow(1 - dd/1.8, 1.5)*1.1*Math.min(D.inten, 1.2)] : [0, 0];
+  CINE.flash = (dd >= 0 && dd < 0.7) ? Math.exp(-dd/0.15) : 0;
+  // vortex on screen (follows the camera) for the particle world
+  const sa = (cv.width || 16)/(cv.height || 9), aa = G ? G.artAspect : 16/9;
+  let bx = (CINE.vc[0] - CINE.vcx)*CINE.z + 0.5, by = ((1 - CINE.vc[1]) - CINE.vcy)*CINE.z + 0.5;
+  if (aa > sa) bx = (bx - 0.5)*aa/sa + 0.5; else by = (by - 0.5)*sa/aa + 0.5;
+  CINE.vs = [bx, 1 - by, CINE.vc[2]*CINE.z*(aa > sa ? 1 : sa/aa)];
+  // ---- light & air (kept from 1.1.1: George liked the clouds, rain, haze and particles)
+  const accent = kick > 0.5 ? 0.10*beat : 0.18*CINE.swell;
+  CINE.bloom = 0.20 + 0.25*en + accent + 0.35*aft + 0.12*acc + 0.35*CINE.flash;
   CINE.bloomThr = 0.66 - 0.08*en;
   CINE.shimmer = 0.35 + 0.9*hiF + 0.3*aft; CINE.shimT += dt*(0.5 + 2.2*hiF + 1.2*tempo);
   CINE.sweepPos += dt*(CINE.sweepSpd*(0.7 + en) + 0.25*aft); if (CINE.sweepPos > 1.6) CINE.sweepPos = -1.6;
   CINE.sweepAmt = 0.08 + 0.12*en + 0.2*aft;
-  const hazeT = clamp(0.95 - 0.45*en + 0.25*(1 - kick) - 0.5*aft + 0.2*acc, 0.2, 1.1); CINE.haze += (hazeT - CINE.haze)*(1 - Math.exp(-dt/2));
-  CINE.hazeT += dt*(0.018 + 0.05*en + 0.04*tempo);
+  const hazeT = clamp(0.95 - 0.45*en + 0.25*(1 - kick) - 0.6*aft + 0.25*acc, 0.15, 1.15); CINE.haze += (hazeT - CINE.haze)*(1 - Math.exp(-dt/(aft > 0.3 ? 0.6 : 2)));
+  CINE.hazeT += dt*(0.018 + 0.05*en + 0.04*tempo + 0.08*acc) + 0.02*beat*dt;
   CINE.prog = A && isFinite(A.el.duration) && A.el.duration > 0 ? A.el.currentTime / A.el.duration : 0;
-  CINE.contrast = 0.12 + 0.22*en + 0.1*aft; CINE.warm = CINE.warmDir*0.05*CINE.prog + 0.02*en; CINE.vig = 0.16 + 0.12*(1 - en) + 0.06*acc;
+  CINE.contrast = 0.12 + 0.22*en + 0.1*aft; CINE.warm = CINE.warmDir*0.05*CINE.prog + 0.02*en; CINE.vig = 0.16 + 0.12*(1 - en) + 0.10*acc;
 }
 function cineBg(W, H, now){
   const gl = G.gl, P = G.bgC, u = P.u;
@@ -1163,16 +1332,20 @@ function cineBg(W, H, now){
   gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, G.tArt); gl.uniform1i(u.uArt, 0);
   gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, G.tNoise); gl.uniform1i(u.uNoise, 1);
   gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, G.tProt); gl.uniform1i(u.uProt, 3); gl.activeTexture(gl.TEXTURE0);
-  const env = LAY.env, cam = LAY.camera;
+  const env = LAY.env, cam = LAY.camera, vo = LAY.vortex && env;
   gl.uniform2f(u.uRes, W, H); gl.uniform1f(u.uArtAspect, G.artAspect); gl.uniform1f(u.uOriginal, LAY.original ? 1 : 0);
-  gl.uniform4f(u.uCamV, cam ? CINE.cx : 0.5, cam ? CINE.cy : 0.5, cam ? CINE.z : 1.02, 0);
+  gl.uniform4f(u.uCamV, cam ? CINE.vcx : 0.5, cam ? CINE.vcy : 0.5, cam ? CINE.z : 1.02, 0);
   gl.uniform3f(u.uAccent, SCN.wave[0], SCN.wave[1], SCN.wave[2]);
-  gl.uniform1f(u.uLight, env ? D.light : 1); gl.uniform1f(u.uSat, env ? D.sat : 1); gl.uniform1f(u.uPulse, env ? D.pulse : 0);
+  gl.uniform1f(u.uLight, env ? D.light : 1); gl.uniform1f(u.uSat, env ? D.sat : 1); gl.uniform1f(u.uPulse, env ? CINE.bl : 0);
   gl.uniform1f(u.uBloom, env ? CINE.bloom : 0); gl.uniform1f(u.uBloomThr, CINE.bloomThr || 0.6);
   gl.uniform1f(u.uShimmer, env ? CINE.shimmer : 0); gl.uniform1f(u.uShimT, CINE.shimT);
   gl.uniform1f(u.uSweepPos, CINE.sweepPos); gl.uniform1f(u.uSweepAng, CINE.sweepAng); gl.uniform1f(u.uSweepAmt, env ? CINE.sweepAmt : 0);
   gl.uniform1f(u.uHaze, LAY.fog ? CINE.haze : 0); gl.uniform1f(u.uHazeT, CINE.hazeT); gl.uniform2f(u.uHazeDir, CINE.hazeDir ? CINE.hazeDir[0] : 1, CINE.hazeDir ? CINE.hazeDir[1] : 0);
   gl.uniform1f(u.uContrast, env ? CINE.contrast : 0); gl.uniform1f(u.uWarm, env ? CINE.warm : 0); gl.uniform1f(u.uVig, CINE.vig || 0.18);
+  gl.uniform3f(u.uVC, CINE.vc[0], CINE.vc[1], CINE.vc[2]);
+  gl.uniform1f(u.uVort, vo ? CINE.vort : 0); gl.uniform1f(u.uVSw, CINE.vSw); gl.uniform1f(u.uVIn, CINE.vIn); gl.uniform1f(u.uVTw, CINE.vTw);
+  gl.uniform1f(u.uKickP, vo ? CINE.kickP : 0); gl.uniform2f(u.uWave, CINE.wave[0], vo ? CINE.wave[1] : 0);
+  gl.uniform2f(u.uShk, CINE.shk[0], vo ? CINE.shk[1] : 0); gl.uniform1f(u.uFlash, vo ? CINE.flash : 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
@@ -1378,7 +1551,7 @@ async function startSong(pr, seekTo){
   applyScene(pr.song, pr.img);
   if (pr.imgURL) $('fallback').style.backgroundImage = 'url("' + pr.imgURL + '")'; else $('fallback').style.backgroundImage = 'none';
   // reset per-song musical state, keep adaptive levels
-  F.ioi = []; F.bpm = 0; F.conf = 0; F.kicks = 0; F.kGrid = 0;
+  F.ioi = []; F.bpm = 0; F.conf = 0; F.kicks = 0; F.kGrid = 0; F.kt = []; F.kw = []; F.offN = 0; F.period = 0; F.locked = false; F.beatK = -1e9; F.fitR = 0;
   D.auto = true; D.drops = [];
   const cues = parseDrops(pr.song.cues || ''); if (cues.length){ D.auto = false; cues.forEach(t => addDrop(t, Math.min(ACC, t*0.6), false)); }
   resetDirector('new song'); D.prevSongT = 0; D.autoN = 0; D.manN = 0;
@@ -1738,7 +1911,7 @@ function hud(){
     'render ' + st.fps + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · tier ' + (qMode === 'auto' ? 'AUTO ' : '') + T.name + ' · canvas ' + cv.width + 'x' + cv.height + '\n' +
     'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · errors ' + st.glErrors + ' · res ' + JSON.stringify(resCounts()) + '\n' +
     'director ' + D.phase + ' · light ' + D.light.toFixed(2) + ' · drops auto ' + D.autoN + ' / manual ' + D.manN + ' · intensity ' + D.inten.toFixed(2) + '\n' +
-    'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + ' · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
+    'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + (F.locked ? ' · beat clock LOCKED' : ' · beat clock free') + ' · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · out latency ' + (F.lat || 0).toFixed(0) + ' ms · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
     'audio ' + A.ac.state + ' · buffering ' + st.stalls + ' · sys-pauses ' + st.sysPause + ' · errors ' + st.errors + ' · gaps ' + st.gaps.map(x => x.toFixed(0)).join(',') + ' ms · wake ' + (wakeHeld() ? 'ON' : 'off') + '\n' +
     '--- log ---\n' + logLines.join('\n');
 }
@@ -1869,7 +2042,7 @@ async function benchmark(){
     const p95 = (() => { const a = Array.from(ftimes).filter(x => x > 0).sort((x, y) => x - y); return a.length ? a[Math.floor(a.length*0.95)] : 0; })();
     const res = [ok(p95 <= 36, 'frame p95 ' + p95.toFixed(0) + ' ms (<= 36)'), ok(st.glErrors === 0, 'GL errors ' + st.glErrors),
       ok(st.glLost === 1 && st.glRestored === 1, 'forced context loss in THIS session recovered (lost ' + st.glLost + ', restored ' + st.glRestored + ')'), ok(st.stalls - st.swapWaits + st.errors === 0, 'audio stalls/errors during playback ' + (st.stalls - st.swapWaits + st.errors) + ' (loading waits at song switches: ' + st.swapWaits + ')'),
-      ok(stats.bpm && Math.abs(stats.bpm - 128)/128 <= 0.02, 'tempo detected ' + (stats.bpm ? stats.bpm.toFixed(1) : '-') + ' BPM (128 ± 2 %)'),
+      ok(stats.bpm && Math.abs(stats.bpm - 128)/128 <= 0.02, 'tempo detected ' + (stats.bpm ? stats.bpm.toFixed(1) : '-') + ' BPM (128 ± 2 %) · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · output latency ' + (F.lat || 0).toFixed(0) + ' ms'),
       ok(stats.drop && Math.abs(stats.drop - 24) <= 1.0, 'automatic drop at ' + (stats.drop ? stats.drop.toFixed(2) + ' s' : 'none') + ' (expected 24.0 ± 1.0 s)'),
       ok(!stats.extraDrops, 'no extra automatic drops (' + (stats.extraDrops || 0) + ')'),
       ok(st.gaps.length >= 1 && Math.max(...st.gaps) < 500, 'song transition gap ' + (st.gaps.length ? Math.max(...st.gaps).toFixed(0) + ' ms' : 'none') + ' (< 500)'),
