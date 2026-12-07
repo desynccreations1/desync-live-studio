@@ -98,7 +98,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="tools" hidden>
   <button id="tSkip">Skip ▶▶</button><button id="tPause">Pause</button><button id="tDrop">Cinematic event</button><button id="tOrig">CINEMATIC</button>
   <button data-l="fog">Fog</button><button data-l="debris">Particles</button><button data-l="vortex">Vortex</button>
-  <button data-l="vol">Vortex 3D</button><button data-l="spark">Sparkles</button><button data-l="wx">Weather</button><button id="tView">View: tunnel</button><button id="tWx">Wx: auto</button><button data-l="afterglow">Afterglow</button><button data-l="soul">Sigil</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
+  <button data-l="vol">Vortex 3D</button><button data-l="spark">Sparkles</button><button data-l="wx">Weather</button><button id="tView">View: tunnel</button><button id="tDis">Dissolve: on</button><button id="tWx">Wx: auto</button><button data-l="afterglow">Afterglow</button><button data-l="soul">Sigil</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
 </div>
 <div id="panel" hidden><div class="box">
   <button id="pSkip">Skip song</button><button id="pPause">Pause</button><button id="pHud">Diagnostics</button>
@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-dev3 · Volumetric tunnel (test build)</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-dev4 · Volumetric tunnel (test build)</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -178,7 +178,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.2 1.2.0-dev3 TUNNEL';
+const VERSION = 'M1.2 1.2.0-dev4 TUNNEL';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -1154,7 +1154,11 @@ function applyScene(song, img){
 }
 function setSceneTextures(){
   const gl = G.gl;
-  if (G.tArt){ gl.deleteTexture(G.tArt); RES.tex--; } if (G.tDepth){ gl.deleteTexture(G.tDepth); RES.tex--; }
+  if (G.tArt){   // 1.2.0-dev4: at a song change the outgoing artwork is kept for the dissolve (released when it ends); never on the first scene or a context restore
+    if (DIS.on && !DIS.skip && CINE.on && !SCN.portal && tier >= 1){ if (DIS.tex){ gl.deleteTexture(DIS.tex); RES.tex--; } DIS.tex = G.tArt; DIS.asp = G.artAspect || 16/9; DIS.start = -1; DIS.count++;
+      DIS.lite = DIS.mode === 'lite' || (DIS.mode === 'auto' && (tier <= 1 || (st.fps && st.fps < 24))); }
+    else { gl.deleteTexture(G.tArt); RES.tex--; } }
+  if (G.tDepth){ gl.deleteTexture(G.tDepth); RES.tex--; }
   G.tArt = texFrom(gl, artImg || fallbackCanvas(), true);
   G.tDepth = texFrom(gl, depthImg || syntheticDepth());
   if (G.tProt){ gl.deleteTexture(G.tProt); RES.tex--; }
@@ -1180,7 +1184,10 @@ uniform float uArtAspect, uLight, uSat, uBloom, uBloomThr, uSweepPos, uSweepAng,
 uniform vec3 uVC, uVCol, uVCol2; uniform vec2 uWave, uShk; uniform float uVort, uVSw, uVIn, uVTw, uKickP, uFlash;
 uniform sampler2D uAG; uniform float uAGG; uniform vec3 uSigA;   // 1.2.0 Afterglow
 uniform sampler2D uVOL; uniform float uVOLG, uVOLM;                   // 1.2.0-dev2 volumetric vortex (low-res: rgb = light, a = occlusion)
+uniform sampler2D uPrevA; uniform float uDis, uPrevAsp, uDisLite, uDisT;   // 1.2.0-dev4: artwork dissolve / reform (uDis < 0: off, exact 1.1.4 path)
 out vec4 o;
+float hsh(vec2 p){ uvec2 q = uvec2(ivec2(floor(p))); q = q*1664525u + 1013904223u; q.x += q.y*1664525u; q.y += q.x*1664525u; q ^= q >> 16u; q.x += q.y*1664525u; q.y += q.x*1664525u; q ^= q >> 16u; return float(q.x)*(1.0/4294967296.0); }   // integer hash: white, no diagonal structure
+vec2 hsh2(vec2 p){ return vec2(hsh(p), hsh(p + 17.0)); }
 vec2 coverFit(vec2 a, float sa){
   if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
   return a;
@@ -1192,6 +1199,51 @@ void main(){
   vec2 a = (base - 0.5) / uCamV.z + uCamV.xy;                      // camera: view centre + zoom (no shape is deformed)
   vec3 col = texture(uArt, a).rgb;
   vec3 soft = textureLod(uArt, a, 3.5).rgb, wide = textureLod(uArt, a, 6.0).rgb;
+  float disMid = 0.0;
+  if (uDis >= 0.0){
+    // outgoing artwork -> fine luminous particles carried by a flow around the vortex -> incoming artwork re-forms from them; both ends are the exact artwork
+    vec2 bP = uv; if (uPrevAsp > sa) bP.x = (uv.x - 0.5)*sa/uPrevAsp + 0.5; else bP.y = (uv.y - 0.5)*uPrevAsp/sa + 0.5;
+    vec2 aP = (bP - 0.5)/uCamV.z + uCamV.xy;
+    vec3 oldC = texture(uPrevA, aP).rgb, oldS = textureLod(uPrevA, aP, 3.5).rgb, oldW = textureLod(uPrevA, aP, 6.0).rgb;
+    vec2 vcD = vec2(uVC.x, 1.0 - uVC.y); vec2 dvc = (a - vcD)*vec2(uArtAspect, 1.0); float rrD = clamp(length(dvc)/max(uVC.z, 0.05)*0.42, 0.0, 1.0);
+    vec2 nq = uv*vec2(sa, 1.0);
+    float lowN = clamp((texture(uNoise, nq*1.25 + vec2(0.021, 0.013)*uDisT).r - 0.5)*3.0 + 0.5, 0.0, 1.0);
+    float lowM = clamp((texture(uNoise, nq*1.25 + vec2(0.41, 0.27) - vec2(0.017, 0.02)*uDisT).g - 0.5)*3.0 + 0.5, 0.0, 1.0);
+    float fine = hsh(gl_FragCoord.xy + 3.0);
+    float rOut = 0.20*lowN + 0.36*rrD + 0.44*fine;                    // the opening goes first, the periphery last
+    float rIn  = 0.20*lowM + 0.36*(1.0 - rrD) + 0.44*hsh(gl_FragCoord.xy + 41.0);   // it re-forms from the periphery inwards
+    const float W = 0.30;
+    float ppo = clamp(uDis/0.52, 0.0, 1.0), ppn = clamp((uDis - 0.38)/0.62, 0.0, 1.0);
+    float dOut = clamp((ppo - rOut*(1.0 - W))/W, 0.0, 1.0);
+    float vNew = clamp((ppn - rIn*(1.0 - W))/W, 0.0, 1.0);
+    float wo = (1.0 - dOut)*(1.0 - vNew);
+    vec3 atm = 0.12*mix(oldW, wide, smoothstep(0.3, 0.7, uDis));      // the artwork's own colour stays as atmosphere: the tunnel is revealed, not a black void
+    vec3 pc = vec3(0.0);
+    if (uDisLite < 0.5){
+      // fine particles (soft round dots, ~2 px grid, advected by a smooth flow field + swirl around the vortex): never blocks, never a tile grid
+      float cellPx = max(2.4, uRes.y/480.0);
+      vec2 fl = vec2(texture(uNoise, nq*1.7 + vec2(0.0, 0.03)*uDisT).g, texture(uNoise, nq*1.7 + vec2(0.5, 0.3) + vec2(0.03, 0.0)*uDisT).r) - 0.5;
+      vec2 dirv = normalize(dvc + 1e-4);
+      vec2 dsp = (fl*2.2 + vec2(-dirv.y, dirv.x)*0.35 + dirv*0.28)*0.11;
+      float tOut = smoothstep(0.0, 0.55, uDis), tIn = 1.0 - smoothstep(0.30, 1.0, uDis);
+      vec2 offs = dsp*uRes.y*mix(tOut, tIn, step(0.46, uDis));
+      vec2 q = (gl_FragCoord.xy - offs)/cellPx; vec2 id = floor(q), f = fract(q) - 0.5; vec2 h = hsh2(id);
+      float dd = length(f - (h - 0.5)*0.55), rad = 0.18 + 0.20*h.x;
+      float dotv = smoothstep(rad, rad*0.3, dd)*step(h.y, 0.70);
+      vec2 u0 = (id + 0.5)*cellPx/uRes;
+      vec2 bq = u0; vec2 bO = bq; if (uPrevAsp > sa) bO.x = (bq.x - 0.5)*sa/uPrevAsp + 0.5; else bO.y = (bq.y - 0.5)*uPrevAsp/sa + 0.5;
+      vec2 bN = coverFit(bq, sa);
+      vec3 cO = textureLod(uPrevA, (bO - 0.5)/uCamV.z + uCamV.xy, 1.0).rgb, cN = textureLod(uArt, (bN - 0.5)/uCamV.z + uCamV.xy, 1.0).rgb;
+      float bandO = 4.0*dOut*(1.0 - dOut), bandN = 4.0*vNew*(1.0 - vNew);
+      pc = dotv*(cO*bandO*(1.0 - vNew) + cN*bandN)*2.0;
+    } else {
+      float bandO = 4.0*dOut*(1.0 - dOut), bandN = 4.0*vNew*(1.0 - vNew);
+      pc = (oldC*bandO*(1.0 - vNew) + col*bandN)*0.25;                  // lite: a soft luminous edge only
+    }
+    col = oldC*wo + col*vNew + atm*(1.0 - wo - vNew) + pc;
+    soft = mix(oldS, soft, uDis); wide = mix(oldW, wide, uDis);
+    disMid = sin(3.14159*uDis);
+  }
   float l = dot(col, vec3(0.299,0.587,0.114)), ls = dot(soft, vec3(0.299,0.587,0.114)), lw = dot(wide, vec3(0.299,0.587,0.114));
   float prot = texture(uProt, a).r;                                 // typography: no bloom / twinkle / sweep on it
   float free = 1.0 - prot;
@@ -1217,10 +1269,16 @@ void main(){
   col *= uLight * (1.0 + uPulse);                                    // beat light (amplitude set per tempo: WCAG-safe)
   float volA = 0.0;
   if (uVOLG > 0.0){                                                  // 1.2.0-dev2: raymarched vortex volume: near layers occlude (dark), deep layers glow
-    vec2 vts = 1.6/vec2(textureSize(uVOL, 0));                      // 4 taps: the low-resolution volume is smoothed, not blocky
-    vec4 vv = 0.25*(texture(uVOL, uv + vts) + texture(uVOL, uv - vts) + texture(uVOL, uv + vec2(vts.x, -vts.y)) + texture(uVOL, uv + vec2(-vts.x, vts.y)));
-    volA = vv.a*uVOLG*free;
-    col = col*(1.0 - 0.80*volA*(1.0 - 0.6*uKickP)) + vv.rgb*uVOLG*free;      // the occluding layers part on a kick: peaks rise, the troughs stay dark
+    // 1.2.0-dev4: cubic B-spline reconstruction (4 bilinear fetches). Plain bilinear shows the low-resolution texels as squares; this is C2-continuous.
+    vec2 vts = vec2(textureSize(uVOL, 0)); vec2 vp = uv*vts - 0.5; vec2 vi = floor(vp), vf = vp - vi;
+    vec2 vf2 = vf*vf, vf3 = vf2*vf;
+    vec2 w0 = (1.0 - 3.0*vf + 3.0*vf2 - vf3)/6.0, w1 = (4.0 - 6.0*vf2 + 3.0*vf3)/6.0, w2 = (1.0 + 3.0*vf + 3.0*vf2 - 3.0*vf3)/6.0, w3 = vf3/6.0;
+    vec2 g0 = w0 + w1, g1 = w2 + w3;
+    vec2 h0 = (vi + 0.5 + (-1.0 + w1/g0))/vts, h1 = (vi + 0.5 + (1.0 + w3/g1))/vts;
+    vec4 vv = g0.y*(g0.x*texture(uVOL, vec2(h0.x, h0.y)) + g1.x*texture(uVOL, vec2(h1.x, h0.y))) + g1.y*(g0.x*texture(uVOL, vec2(h0.x, h1.y)) + g1.x*texture(uVOL, vec2(h1.x, h1.y)));
+    float vgD = uVOLG*(1.0 + 0.45*disMid);
+    volA = vv.a*vgD*free;
+    col = col*(1.0 - 0.80*volA*(1.0 - 0.6*uKickP)) + vv.rgb*vgD*free;      // the occluding layers part on a kick: peaks rise, the troughs stay dark
   }
   // 6. VORTEX (1.1.2): the Gravity Collapse vortex rebuilt from light, air and the artwork's own blurred colour.
   //    Nothing in the artwork is bent: the swirl uses a heavily blurred copy, so faces, letters and edges stay intact.
@@ -1492,6 +1550,12 @@ function cineBg(W, H, now){
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, agOn ? AGS.tex[AGS.cur] : G.tNoise); gl.uniform1i(u.uAG, 4); gl.activeTexture(gl.TEXTURE0);
   gl.uniform1f(u.uAGG, agOn ? AGS.gain*(VOL.used ? 0.75 : 1)*(1 - 0.5*CINE.flash) : 0);   // never adds to a drop flash; calmer when the volume carries the depth
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, VOL.used ? VOL.tex : G.tNoise); gl.uniform1i(u.uVOL, 5); gl.activeTexture(gl.TEXTURE0);
+  let disP = -1;
+  if (DIS.tex){ if (DIS.start < 0) DIS.start = now; const pp = (now - DIS.start)/(DIS.dur*1000);
+    if (pp >= 1 || !DIS.on){ gl.deleteTexture(DIS.tex); RES.tex--; DIS.tex = null; } else disP = Math.max(pp, 0); }
+  DIS.p = disP;
+  gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, disP >= 0 ? DIS.tex : G.tNoise); gl.uniform1i(u.uPrevA, 6); gl.activeTexture(gl.TEXTURE0);
+  gl.uniform1f(u.uDis, disP); gl.uniform1f(u.uPrevAsp, DIS.asp); gl.uniform1f(u.uDisLite, DIS.lite ? 1 : 0); gl.uniform1f(u.uDisT, disP >= 0 ? disP*DIS.dur : 0);
   gl.uniform1f(u.uVOLG, VOL.used ? smoothstep01(CINE.vort/0.12) : 0); gl.uniform1f(u.uVOLM, VOL.used ? (VIEW.mode === 'combined' ? 2 : 1) : 0);
   gl.uniform3f(u.uSigA, SOUL.on ? SOUL.x : -9, 1 - SOUL.y, Math.max(0.01, SOUL.w*0.5*(W/H)));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -1645,8 +1709,9 @@ function agLine(){
 const VOL_H = [0, 160, 224, 288];                    // buffer rows per tier (LOW = off: the 1.1.4 vortex is kept)
 const VOL_STEPS = [0, 12, 18, 26];   // 'cinema' ceiling: quality first, hardware optimisation is Phase D
 const FX_SPARK_N = [0, 220, 360, 520], FX_WX_N = [0, 240, 360, 520], FX_RIPPLE_N = 72;
+const DIS = { on:!/[?&]dissolve=(0|off)\b/.test(location.search), mode:(/[?&]dissolve=(lite|full)\b/.exec(location.search) || [])[1] || 'auto', tex:null, asp:1.78, start:-1, dur:3.6, p:-1, skip:false, count:0, lite:false, maxMs:0 };
 const VOL = { ok:false, on:!/[?&]vol=0\b/.test(location.search), used:false, p:null, tex:null, fbo:null, w:0, h:0, t:0, z:0, imp:0, lastKp:0, build:0, drop:0,
-              lastT:0, steps:0, gpuMs:-1, q:null, tq:null, why:'', rot:0, drift:0, fr:[], lastFr:-9, kg:0.95, kw:0.12, fg:1.1, kt:[], kl:1 };
+              lastT:0, steps:0, gpuMs:-1, q:null, tq:null, why:'', rot:0, drift:0, fr:[], lastFr:-9, kg:0.95, kw:0.12, fg:1.1, kt:[], kl:1, bAvg:0, cf:0, nGate:0, nSwell:0, nHit:0 };
 const FX = { ok:false, spark:!/[?&]sp=0\b/.test(location.search), wxOn:!/[?&]wx=off\b/.test(location.search), pS:null, pW:null, mode:'off', prev:'off', f:1, nextSwitch:0,
              newScene:true, force:(/[?&]wx=(rain|snow|water)\b/.exec(location.search) || [])[1] || 'auto', t:0, lastT:0, kickRate:0, lastKp:0, own:'off', cyc:[], ci:0, drawn:0 };
 
@@ -1680,7 +1745,7 @@ void main(){
   vec2 a = (coverFit(uv, sa) - 0.5) / uCamV.z + uCamV.xy;
   vec3 sw = textureLod(uArt, a, 5.0).rgb;                                  // the artwork's own colour here (heavily blurred)
   vec3 tintN = mix(uVCol2, sw*1.4 + 0.02, 0.5), tintF = mix(uVCol, vec3(1.0), 0.35);
-  float jit = 0.5 + (fract(fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453) + fract(uTime*3.7)*0.618) - 0.5)*0.30;
+  float jit = 0.5 + (fract(sin(dot(gl_FragCoord.xy + 37.0*fract(floor(uTime*30.0)*0.0618), vec2(12.9898, 78.233)))*43758.5453) - 0.5)*0.30;   // white, new every frame: the eye averages it; structured patterns (IGN) show as diagonal hatching once magnified
   const float zn = 0.30, zf = 11.0; float lr = log(zf/zn), N = uSteps;
   const float kk = 0.62;                                                   // lateral extent per unit of depth: the perspective
   vec2 ld = normalize(vec2(-0.62, 0.78) + 0.25*vec2(cos(uLa), sin(uLa)));
@@ -1699,7 +1764,8 @@ void main(){
     float nf = n1*0.62 + n2*0.38;
     if (uDetail > 0.5) nf += (n3(P*vec3(4.3, 4.3, 2.2) + vec3(n2*1.7, n1*1.3, 9.1)) - 0.5)*0.30;
     float disp = frontK(z, uF0) + frontK(z, uF1) + frontK(z, uF2) + frontK(z, uDF);
-    float Rin = uR0*(1.0 + uTurb*(nf - 0.5)*0.9) + 0.55*disp;              // irregular inner wall, pushed outward by the fronts
+    float cav = n3(vec3(ur*0.9, z*0.42 + uZ*0.42 + 3.7));
+    float Rin = uR0*(1.0 + uTurb*(nf - 0.5)*0.9)*(0.80 + 0.52*cav) + 0.85*disp;              // irregular inner wall, pushed outward by the fronts
     float body = smoothstep(Rin, Rin + 0.55, s) * (1.0 - smoothstep(4.6, 7.6, s));
     float d = body*(0.03 + 0.62*smoothstep(0.28, 0.80, nf))*uDens;
     d *= 1.0 + 0.9*clamp(disp, 0.0, 1.5);                                   // compressed cloud under a front is denser
@@ -1902,7 +1968,7 @@ function tnStep(now, dt){
   const surgeSw = CINE.on ? clamp(dv - dt*(0.6*D.sp.sw + 0.3), 0, 0.35) : 0;
   TN.sw += dt*(0.02 + 0.5*a2 + 0.2*su) + surgeSw;
 }
-function tnLine(){ return 'music: calm ' + TN.act.toFixed(2) + ' · sustained ' + TN.sus.toFixed(2) + ' · flux ' + (F.flux || 0).toFixed(2) + ' · centroid ' + (F.cent || 0).toFixed(2) + ' · flow ' + TN.flowSp.toFixed(2) + ' · view ' + VIEW.mode; }
+function tnLine(){ return 'music: calm ' + TN.act.toFixed(2) + ' · sustained ' + TN.sus.toFixed(2) + ' · flux ' + (F.flux || 0).toFixed(2) + ' · centroid ' + (F.cent || 0).toFixed(2) + ' · flow ' + TN.flowSp.toFixed(2) + ' · view ' + VIEW.mode + ' · hits ' + VOL.nHit + ' / swells ' + VOL.nSwell; }
 
 /* ---- VOLUMETRIC TUNNEL: low-res target, state driven by the music, composited inside FS_CINE ---- */
 function volStep(now, W, H){
@@ -1920,8 +1986,14 @@ function volStep(now, W, H){
   VOL.kt = VOL.kt.filter(x => VOL.t - x < 1.0);
   if (dk > 0.05 && VOL.t - VOL.lastFr > 0.10) VOL.kt.push(VOL.t);
   const limT = VOL.kt.length >= 3 ? 0.45 : 1.0; VOL.kl += (limT - VOL.kl)*(1 - Math.exp(-dt/(limT < VOL.kl ? 0.05 : 0.5)));
-  const kp = kp0*VOL.kl;
-  if (dk > 0.02) VOL.imp += dk*1.6;
+  // 1.2.0-dev4: a bass-onset confirmation (independent of the kick detector, which stays untouched): a real kick lifts the 30-150 Hz band quickly; a violin or pad does not
+  const bN = F.bassN || 0; VOL.bAvg += (bN - VOL.bAvg)*(1 - Math.exp(-dt/0.30));
+  const conf = clamp((bN - VOL.bAvg - 0.05)/0.17, 0, 1);
+  if (conf > VOL.cf) VOL.cf = conf; else VOL.cf *= Math.exp(-dt/0.30);
+  const tonalK = clamp(TN.sus*1.5, 0, 1);                                            // sustained tonal music: kick-like edges are most likely false
+  const hit = clamp(VOL.cf + (1 - tonalK)*0.35 + 0.8*Math.min(CINE.accA || 0, 1) + (D.dropDt >= 0 && D.dropDt < 1.5 ? 1 : 0), 0, 1);
+  const kp = kp0*VOL.kl*(0.12 + 0.88*hit);
+  if (dk > 0.02) VOL.imp += dk*1.6*hit;
   VOL.imp *= Math.exp(-dt/0.30);
   VOL.build += (TN.bT - VOL.build)*(1 - Math.exp(-dt/1.2));
   const dd = D.dropDt; let drop = 0;
@@ -1930,12 +2002,13 @@ function volStep(now, W, H){
   const act = TN.act, su = TN.sus, bld = VOL.build, imp = Math.min(VOL.imp, 1.5);
   // ---- a strong bass hit launches a pressure front that travels DOWN the tunnel and pushes the walls outward as it passes
   if (dk > 0.05 && VOL.t - VOL.lastFr > 0.10){
-    VOL.lastFr = VOL.t;
-    VOL.fr.push({ t: VOL.t, a: clamp((0.45 + 0.9*kp)*(0.6 + 0.7*(F.bassN || 0)) + 0.5*(CINE.accA || 0), 0.2, 1.3) });
+    VOL.lastFr = VOL.t; VOL.nGate++;
+    if (hit > 0.45){ VOL.nHit++; VOL.fr.push({ t: VOL.t, a: clamp((0.45 + 0.9*kp)*(0.6 + 0.7*(F.bassN || 0)) + 0.5*(CINE.accA || 0), 0.2, 1.3), v: 13, w: 1.0, wg: 0.8, dec: 0.85 }); }
+    else { VOL.nSwell++; VOL.fr.push({ t: VOL.t, a: 0.20 + 0.16*TN.sus, v: 3.2, w: 2.4, wg: 1.2, dec: 1.6 }); }   // organic swell: slow, wide, soft - the violin breathes through the walls
     if (VOL.fr.length > 3) VOL.fr.shift();
   }
   const fv = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-  VOL.fr.forEach((f, i) => { const age = VOL.t - f.t; if (age < 1.5){ fv[i*4] = 0.2 + age*13; fv[i*4 + 1] = f.a*Math.exp(-age/0.85); fv[i*4 + 2] = 1.0 + 0.8*age; } });
+  VOL.fr.forEach((f, i) => { const age = VOL.t - f.t; if (age < 3.0){ fv[i*4] = 0.2 + age*f.v; fv[i*4 + 1] = f.a*Math.exp(-age/f.dec); fv[i*4 + 2] = f.w + f.wg*age; } });
   let df = [0, 0, 1, 0];
   if (dd >= 0 && dd < 5){ df = [0.2 + dd*9, 1.6*Math.exp(-dd/1.5)*Math.min(D.inten || 1, 1.2)*Math.min(dd/0.05, 1), 2.0 + 1.2*dd, 0]; }
   // ---- continuous phases: speeds are smoothed targets of the music, positions are their integral (no jumps when a speed changes)
@@ -2054,6 +2127,8 @@ function fxLine(){
 }
 
 function smoothstep01(x){ x = x < 0 ? 0 : x > 1 ? 1 : x; return x*x*(3 - 2*x); }
+{ const b = $('tDis'); if (b){ const lab = () => { b.textContent = 'Dissolve: ' + (!DIS.on ? 'off' : DIS.mode === 'lite' ? 'lite' : 'on'); }; lab();
+  b.onclick = e => { e.stopPropagation(); if (DIS.on && DIS.mode !== 'lite'){ DIS.mode = 'lite'; } else if (DIS.on){ DIS.on = false; } else { DIS.on = true; DIS.mode = 'auto'; } lab(); log('artwork dissolve: ' + b.textContent); }; } }
 { const b = $('tView'); if (b){ b.textContent = 'View: ' + VIEW.mode; b.onclick = e => { e.stopPropagation(); const L = ['tunnel', 'combined', 'legacy']; VIEW.mode = L[(L.indexOf(VIEW.mode) + 1) % 3]; b.textContent = 'View: ' + VIEW.mode; log('view: ' + VIEW.mode); }; } }
 { const b = $('tWx'); if (b) b.onclick = e => { e.stopPropagation(); const L = ['auto', 'rain', 'snow', 'water', 'off']; FX.force = L[(L.indexOf(FX.force === 'off' ? 'off' : FX.force) + 1) % L.length];
   FX.wxOn = FX.force !== 'off'; b.textContent = 'Wx: ' + FX.force; log('weather: ' + FX.force); }; }
@@ -2854,7 +2929,7 @@ function fallbackFrame(now){ const p = now/1000;
   $('fallback').style.transform = 'translate3d(' + (Math.sin(p*0.03)*1.0).toFixed(3) + '%,' + (Math.cos(p*0.02)*0.7).toFixed(3) + '%,0) scale(' + (1.03 + 0.01*D.pulse).toFixed(4) + ')'; }
 cv.addEventListener('webglcontextlost', e => { e.preventDefault(); glOK = false; if (disposing) return; st.glLost++; useFallback(true, 'WebGL context lost'); });
 cv.addEventListener('webglcontextrestored', () => {
-  try { initGL(); setSceneTextures(); st.glRestored++; useFallback(false); log('WebGL context restored'); }
+  try { DIS.tex = null; DIS.skip = true; initGL(); setSceneTextures(); DIS.skip = false; st.glRestored++; useFallback(false); log('WebGL context restored'); }
   catch(e){ glFatal = true; log('restore failed: ' + e.message); }
 });
 
@@ -3170,7 +3245,7 @@ async function sysInfo(){
   const j = journalRead(); if (j) offerResume(j);
   window.DS = { LIB, Q, PL, D, F, st, RES, resCounts, begin, stopShow, skip, setPause, importFiles, loadLibrary, refreshUI, dbAll, dbPut, dbDel, fsRemove,
     journalRead, benchmark, get running(){ return running; }, get A(){ return A; }, get G(){ return G; }, get glOK(){ return glOK; }, get BENCH_RESULT(){ return BENCH_RESULT; },
-    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, SOUL, EV, sigilPoints, sigilColours, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog, AGS, VOL, FX, TN, VIEW, capReport, hooks:{ render, cineBg, agStep, volStep, fxDraw, tnStep, cineUpdate, sizeCanvas, get tier(){ return tier; }, set tier(v){ tier = v; }, TIERS } };
+    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, SOUL, EV, sigilPoints, sigilColours, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog, AGS, VOL, FX, TN, VIEW, capReport, DIS, hooks:{ render, cineBg, agStep, volStep, fxDraw, tnStep, cineUpdate, sizeCanvas, get tier(){ return tier; }, set tier(v){ tier = v; }, TIERS } };
 })();
 </script>
 </body>
