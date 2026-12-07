@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-auren1 · Deep tunnel (experimental)</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-auren2 · Full-frame artwork dissolve (test)</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -178,7 +178,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.2 1.2.0-auren1 DEEP TUNNEL';
+const VERSION = 'M1.2 1.2.0-auren2 FULL-FRAME DISSOLVE';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -1156,7 +1156,7 @@ function setSceneTextures(){
   const gl = G.gl;
   if (G.tArt){   // 1.2.0-dev4: at a song change the outgoing artwork is kept for the dissolve (released when it ends); never on the first scene or a context restore
     if (DIS.on && !DIS.skip && CINE.on && !SCN.portal){ if (DIS.tex){ gl.deleteTexture(DIS.tex); RES.tex--; } DIS.tex = G.tArt; DIS.asp = G.artAspect || 16/9; DIS.start = -1; DIS.count++; log('ART DISSOLVE ARMED #'+DIS.count+' mode='+DIS.mode+' tier='+tier);
-      DIS.lite = tier === 0 || DIS.mode === 'lite' || (DIS.mode === 'auto' && (tier <= 1 || (st.fps && st.fps < 24))); }
+      DIS.lite = tier === 0 || DIS.mode === 'lite' || (DIS.mode === 'auto' && st.fps > 0 && st.fps < 18); }
     else { gl.deleteTexture(G.tArt); RES.tex--; } }
   if (G.tDepth){ gl.deleteTexture(G.tDepth); RES.tex--; }
   G.tArt = texFrom(gl, artImg || fallbackCanvas(), true);
@@ -1338,6 +1338,46 @@ void main(){
   }
   float d = length((uv - 0.5)*vec2(sa, 1.0));
   col *= mix(1.0 - uVig, 1.0, 1.0 - smoothstep(0.35, 1.15, d));
+  // AUREN2: Full-frame transition compositor, AFTER the tunnel, haze and vortex.
+  // Earlier DEV4 applied dissolve to the artwork before these effects, letting the
+  // volume paint over it. This final pass covers the ENTIRE 16:9 screen, not just
+  // the centre. It has no new textures, passes, allocations or draw calls.
+  if (uDis >= 0.0){
+    float t = clamp(uDis, 0.0, 1.0);
+    vec2 grid = vec2(3.2); // fine points at display resolution, never mosaic tiles
+    vec2 cell = floor(gl_FragCoord.xy / grid);
+    vec2 fcell = fract(gl_FragCoord.xy / grid) - 0.5;
+    vec2 jitter = (hsh2(cell + 71.0) - 0.5)*0.46;
+    float dotShape = 1.0 - smoothstep(0.10, 0.39, length(fcell-jitter));
+    float seed = hsh(cell + 213.0);
+    float radial = length((uv-0.5)*vec2(sa, 1.0)) / max(0.5*sa, 0.001);
+    // Spatially distributed erosion, so corners and edges dissolve too.
+    float order = clamp(0.78*seed + 0.22*radial, 0.0, 1.0);
+    float exitP = smoothstep(0.02, 0.48, t);
+    float entryP = smoothstep(0.51, 0.98, t);
+    float solidOld = 1.0 - smoothstep(order-0.09, order+0.12, exitP);
+    float solidNew = smoothstep(order-0.12, order+0.10, entryP);
+    // Fine drifting remnants: colored by actual artwork, with smooth time envelopes.
+    float oldDust = dotShape * smoothstep(order-0.18, order+0.02, exitP)
+                  * (1.0 - smoothstep(order+0.02, order+0.30, exitP));
+    float newDust = dotShape * smoothstep(order-0.25, order-0.03, entryP)
+                  * (1.0 - smoothstep(order-0.02, order+0.17, entryP));
+    vec2 oldUv = uv;
+    if (uPrevAsp > sa) oldUv.x = (uv.x-0.5)*sa/uPrevAsp + 0.5;
+    else oldUv.y = (uv.y-0.5)*uPrevAsp/sa + 0.5;
+    vec3 oldArt = texture(uPrevA, (oldUv-0.5)/uCamV.z + uCamV.xy).rgb;
+    vec3 newArt = texture(uArt, a).rgb;
+    // Endpoints are continuous: old image at t=0, exact normal scene at t=1.
+    float oldAlpha = clamp(solidOld + 0.72*oldDust*(1.0-solidOld), 0.0, 1.0);
+    vec3 oldOverlay = oldArt*(solidOld + 0.95*oldDust*(1.0-solidOld));
+    col = col*(1.0-oldAlpha) + oldOverlay;
+    // Incoming photo reconstructs across the full frame, then gently releases
+    // to the live-rendered scene so all normal vortex and artwork effects return.
+    float release = 1.0 - smoothstep(0.88, 1.0, t);
+    float newAlpha = clamp((solidNew + 0.68*newDust*(1.0-solidNew))*release, 0.0, 1.0);
+    vec3 newOverlay = newArt*(solidNew + 0.90*newDust*(1.0-solidNew))*release;
+    col = col*(1.0-newAlpha) + newOverlay;
+  }
   o = vec4(col, 1.0);
 }`;
 /* typography detector (same stroke test the M2 analyser uses): many light/dark alternations with mixed orientation */
@@ -1709,7 +1749,7 @@ function agLine(){
 const VOL_H = [0, 160, 224, 288];                    // buffer rows per tier (LOW = off: the 1.1.4 vortex is kept)
 const VOL_STEPS = [0, 12, 18, 26];   // 'cinema' ceiling: quality first, hardware optimisation is Phase D
 const FX_SPARK_N = [0, 220, 360, 520], FX_WX_N = [0, 240, 360, 520], FX_RIPPLE_N = 72;
-const DIS = { on:!/[?&]dissolve=(0|off)\b/.test(location.search), mode:(/[?&]dissolve=(lite|full)\b/.exec(location.search) || [])[1] || 'auto', tex:null, asp:1.78, start:-1, dur:3.6, p:-1, skip:false, count:0, lite:false, maxMs:0 };
+const DIS = { on:!/[?&]dissolve=(0|off)\b/.test(location.search), mode:(/[?&]dissolve=(lite|full)\b/.exec(location.search) || [])[1] || 'auto', tex:null, asp:1.78, start:-1, dur:4.2, p:-1, skip:false, count:0, lite:false, maxMs:0 };
 const VOL = { ok:false, on:!/[?&]vol=0\b/.test(location.search), used:false, p:null, tex:null, fbo:null, w:0, h:0, t:0, z:0, imp:0, lastKp:0, build:0, drop:0,
               lastT:0, steps:0, gpuMs:-1, q:null, tq:null, why:'', rot:0, drift:0, fr:[], lastFr:-9, kg:0.95, kw:0.12, fg:1.1, kt:[], kl:1, bAvg:0, cf:0, nGate:0, nSwell:0, nHit:0 };
 const FX = { ok:false, spark:!/[?&]sp=0\b/.test(location.search), wxOn:!/[?&]wx=off\b/.test(location.search), pS:null, pW:null, mode:'off', prev:'off', f:1, nextSwitch:0,
