@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-dev4 · Volumetric tunnel (test build)</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-auren1 · Deep tunnel (experimental)</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -178,7 +178,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.2 1.2.0-dev4 TUNNEL';
+const VERSION = 'M1.2 1.2.0-auren1 DEEP TUNNEL';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -1155,8 +1155,8 @@ function applyScene(song, img){
 function setSceneTextures(){
   const gl = G.gl;
   if (G.tArt){   // 1.2.0-dev4: at a song change the outgoing artwork is kept for the dissolve (released when it ends); never on the first scene or a context restore
-    if (DIS.on && !DIS.skip && CINE.on && !SCN.portal && tier >= 1){ if (DIS.tex){ gl.deleteTexture(DIS.tex); RES.tex--; } DIS.tex = G.tArt; DIS.asp = G.artAspect || 16/9; DIS.start = -1; DIS.count++;
-      DIS.lite = DIS.mode === 'lite' || (DIS.mode === 'auto' && (tier <= 1 || (st.fps && st.fps < 24))); }
+    if (DIS.on && !DIS.skip && CINE.on && !SCN.portal){ if (DIS.tex){ gl.deleteTexture(DIS.tex); RES.tex--; } DIS.tex = G.tArt; DIS.asp = G.artAspect || 16/9; DIS.start = -1; DIS.count++; log('ART DISSOLVE ARMED #'+DIS.count+' mode='+DIS.mode+' tier='+tier);
+      DIS.lite = tier === 0 || DIS.mode === 'lite' || (DIS.mode === 'auto' && (tier <= 1 || (st.fps && st.fps < 24))); }
     else { gl.deleteTexture(G.tArt); RES.tex--; } }
   if (G.tDepth){ gl.deleteTexture(G.tDepth); RES.tex--; }
   G.tArt = texFrom(gl, artImg || fallbackCanvas(), true);
@@ -1217,7 +1217,7 @@ void main(){
     float dOut = clamp((ppo - rOut*(1.0 - W))/W, 0.0, 1.0);
     float vNew = clamp((ppn - rIn*(1.0 - W))/W, 0.0, 1.0);
     float wo = (1.0 - dOut)*(1.0 - vNew);
-    vec3 atm = 0.12*mix(oldW, wide, smoothstep(0.3, 0.7, uDis));      // the artwork's own colour stays as atmosphere: the tunnel is revealed, not a black void
+    vec3 atm = 0.035*mix(oldW, wide, smoothstep(0.3, 0.7, uDis));      // the artwork's own colour stays as atmosphere: the tunnel is revealed, not a black void
     vec3 pc = vec3(0.0);
     if (uDisLite < 0.5){
       // fine particles (soft round dots, ~2 px grid, advected by a smooth flow field + swirl around the vortex): never blocks, never a tile grid
@@ -1235,7 +1235,7 @@ void main(){
       vec2 bN = coverFit(bq, sa);
       vec3 cO = textureLod(uPrevA, (bO - 0.5)/uCamV.z + uCamV.xy, 1.0).rgb, cN = textureLod(uArt, (bN - 0.5)/uCamV.z + uCamV.xy, 1.0).rgb;
       float bandO = 4.0*dOut*(1.0 - dOut), bandN = 4.0*vNew*(1.0 - vNew);
-      pc = dotv*(cO*bandO*(1.0 - vNew) + cN*bandN)*2.0;
+      pc = dotv*(cO*bandO*(1.0 - vNew) + cN*bandN)*3.0;
     } else {
       float bandO = 4.0*dOut*(1.0 - dOut), bandN = 4.0*vNew*(1.0 - vNew);
       pc = (oldC*bandO*(1.0 - vNew) + col*bandN)*0.25;                  // lite: a soft luminous edge only
@@ -1276,7 +1276,7 @@ void main(){
     vec2 g0 = w0 + w1, g1 = w2 + w3;
     vec2 h0 = (vi + 0.5 + (-1.0 + w1/g0))/vts, h1 = (vi + 0.5 + (1.0 + w3/g1))/vts;
     vec4 vv = g0.y*(g0.x*texture(uVOL, vec2(h0.x, h0.y)) + g1.x*texture(uVOL, vec2(h1.x, h0.y))) + g1.y*(g0.x*texture(uVOL, vec2(h0.x, h1.y)) + g1.x*texture(uVOL, vec2(h1.x, h1.y)));
-    float vgD = uVOLG*(1.0 + 0.45*disMid);
+    float vgD = uVOLG*(1.0 - 0.92*disMid);
     volA = vv.a*vgD*free;
     col = col*(1.0 - 0.80*volA*(1.0 - 0.6*uKickP)) + vv.rgb*vgD*free;      // the occluding layers part on a kick: peaks rise, the troughs stay dark
   }
@@ -1286,7 +1286,7 @@ void main(){
   vec2 dv = (a - vc) * vec2(uArtAspect, 1.0); float rr = length(dv) / uVC.z;
   float ang = atan(dv.y, dv.x);
   float rk = rr / (1.0 + 0.2*uKickP);                                  // 1.1.4: every beat pushes the whole vortex structure outward
-  float ringK = (uVOLM < 0.5 || uVOLM > 1.5) ? 1.0 : 0.0, cK = (uVOLM > 0.5 && uVOLM < 1.5) ? 0.5 : 1.0;   // 1.2.0-dev3: no screen-space rings while the tunnel is active
+  float ringK = (uVOLM < 0.5 || uVOLM > 1.5) ? 1.0 : 0.0, cK = (uVOLM > 0.5 && uVOLM < 1.5) ? 0.0 : 1.0;   // 1.2.0-dev3: no screen-space rings while the tunnel is active
   if (uVort > 0.001 && rr < 2.5){
     float bands = smoothstep(0.05, 0.9, sin(ang*3.0 + log(rk + 0.03)*6.0 - uVSw));   // 1.1.4: thicker arms
     vec3 vcol = uVCol;
@@ -1551,7 +1551,7 @@ function cineBg(W, H, now){
   gl.uniform1f(u.uAGG, agOn ? AGS.gain*(VOL.used ? 0.75 : 1)*(1 - 0.5*CINE.flash) : 0);   // never adds to a drop flash; calmer when the volume carries the depth
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, VOL.used ? VOL.tex : G.tNoise); gl.uniform1i(u.uVOL, 5); gl.activeTexture(gl.TEXTURE0);
   let disP = -1;
-  if (DIS.tex){ if (DIS.start < 0) DIS.start = now; const pp = (now - DIS.start)/(DIS.dur*1000);
+  if (DIS.tex){ if (DIS.start < 0){ DIS.start = now; log('ART DISSOLVE START'); } const pp = (now - DIS.start)/(DIS.dur*1000);
     if (pp >= 1 || !DIS.on){ gl.deleteTexture(DIS.tex); RES.tex--; DIS.tex = null; } else disP = Math.max(pp, 0); }
   DIS.p = disP;
   gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, disP >= 0 ? DIS.tex : G.tNoise); gl.uniform1i(u.uPrevA, 6); gl.activeTexture(gl.TEXTURE0);
@@ -1765,9 +1765,9 @@ void main(){
     if (uDetail > 0.5) nf += (n3(P*vec3(4.3, 4.3, 2.2) + vec3(n2*1.7, n1*1.3, 9.1)) - 0.5)*0.30;
     float disp = frontK(z, uF0) + frontK(z, uF1) + frontK(z, uF2) + frontK(z, uDF);
     float cav = n3(vec3(ur*0.9, z*0.42 + uZ*0.42 + 3.7));
-    float Rin = uR0*(1.0 + uTurb*(nf - 0.5)*0.9)*(0.80 + 0.52*cav) + 0.85*disp;              // irregular inner wall, pushed outward by the fronts
-    float body = smoothstep(Rin, Rin + 0.55, s) * (1.0 - smoothstep(4.6, 7.6, s));
-    float d = body*(0.03 + 0.62*smoothstep(0.28, 0.80, nf))*uDens;
+    float Rin = uR0*0.82*(1.0 + uTurb*(nf - 0.5)*0.65)*(0.86 + 0.36*cav) + 1.15*disp;              // irregular inner wall, pushed outward by the fronts
+    float body = smoothstep(Rin, Rin + 0.48, s) * (1.0 - smoothstep(5.8, 8.6, s));
+    float d = body*(0.10 + 0.78*smoothstep(0.26, 0.78, nf))*uDens;
     d *= 1.0 + 0.9*clamp(disp, 0.0, 1.5);                                   // compressed cloud under a front is denser
     float toL = zf - z;
     float Il = 0.25 + 1.35*exp(-toL/5.5);                                   // the light sits at the far end: nearer it, brighter
@@ -1788,9 +1788,9 @@ void main(){
   }
   vec2 pf = (bendAxis(zf) - uCamO)/(kk*zf), gp = p - pf;                    // the far end of the tunnel: the luminous centre illuminates it
   float g2 = dot(gp, gp);
-  vec3 Eg = T*mix(uVCol, vec3(1.0), 0.3)*(exp(-g2*9.0)*0.75 + exp(-g2*2.2)*0.16);
-  float egW = 0.21 + uKW*uKick + 0.40*uDrop + 0.16*uBuild;                 // the walls: a steady level, the music moves them through the fronts
-  float egG = 0.30 + uKG*uKick + 0.85*uDrop + 0.30*uBuild;                 // the luminous centre carries the beat and the drop
+  vec3 Eg = T*mix(uVCol, vec3(1.0), 0.3)*(exp(-g2*16.0)*0.25 + exp(-g2*3.0)*0.035);
+  float egW = 0.36 + 0.45*uKW*uKick + 0.16*uDrop + 0.08*uBuild;                 // the walls: a steady level, the music moves them through the fronts
+  float egG = 0.14 + 0.38*uKG*uKick + 0.25*uDrop + 0.10*uBuild;                 // the luminous centre carries the beat and the drop
   o = vec4(min(E*egW + Eg*egG, vec3(1.6)), (1.0 - T)*0.9);
 }`;
 
@@ -2127,8 +2127,8 @@ function fxLine(){
 }
 
 function smoothstep01(x){ x = x < 0 ? 0 : x > 1 ? 1 : x; return x*x*(3 - 2*x); }
-{ const b = $('tDis'); if (b){ const lab = () => { b.textContent = 'Dissolve: ' + (!DIS.on ? 'off' : DIS.mode === 'lite' ? 'lite' : 'on'); }; lab();
-  b.onclick = e => { e.stopPropagation(); if (DIS.on && DIS.mode !== 'lite'){ DIS.mode = 'lite'; } else if (DIS.on){ DIS.on = false; } else { DIS.on = true; DIS.mode = 'auto'; } lab(); log('artwork dissolve: ' + b.textContent); }; } }
+{ const b = $('tDis'); if (b){ const lab = () => { b.textContent = 'Dissolve: ' + (!DIS.on ? 'off' : DIS.mode === 'lite' ? 'lite' : DIS.mode === 'full' ? 'full' : 'on'); }; lab();
+  b.onclick = e => { e.stopPropagation(); if (DIS.on && DIS.mode === 'auto'){ DIS.mode = 'lite'; } else if (DIS.on && DIS.mode === 'lite'){ DIS.mode = 'full'; } else if (DIS.on){ DIS.on = false; } else { DIS.on = true; DIS.mode = 'auto'; } lab(); log('artwork dissolve: ' + b.textContent); }; } }
 { const b = $('tView'); if (b){ b.textContent = 'View: ' + VIEW.mode; b.onclick = e => { e.stopPropagation(); const L = ['tunnel', 'combined', 'legacy']; VIEW.mode = L[(L.indexOf(VIEW.mode) + 1) % 3]; b.textContent = 'View: ' + VIEW.mode; log('view: ' + VIEW.mode); }; } }
 { const b = $('tWx'); if (b) b.onclick = e => { e.stopPropagation(); const L = ['auto', 'rain', 'snow', 'water', 'off']; FX.force = L[(L.indexOf(FX.force === 'off' ? 'off' : FX.force) + 1) % L.length];
   FX.wxOn = FX.force !== 'off'; b.textContent = 'Wx: ' + FX.force; log('weather: ' + FX.force); }; }
