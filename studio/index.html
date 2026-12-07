@@ -79,6 +79,14 @@ label.ck{display:flex;gap:6px;align-items:center}
 .mini{font-size:12px;opacity:.6}
 #dlg{position:fixed;inset:0;z-index:70;background:#000c;display:flex;align-items:center;justify-content:center}
 #dlg .card{max-width:520px}
+#match{position:fixed;inset:0;z-index:65;background:#070605;overflow:auto;padding:0 12px 12px}
+#match .top{position:sticky;top:0;background:#070605;padding:10px 0;z-index:1}
+#mtName{font-size:22px;color:#e9d3a0}
+#mtGrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+#mtGrid img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;border:2px solid #3d3322;background:#111}
+#mtGrid img.used{opacity:.3}
+#mtBig{position:fixed;inset:0;z-index:2;background:#000e;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px}
+#mtBig img{max-width:94vw;max-height:74vh}
 </style>
 </head>
 <body>
@@ -107,6 +115,13 @@ label.ck{display:flex;gap:6px;align-items:center}
 </div></div>
 <div id="tapres" hidden></div>
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
+
+<div id="match" hidden>
+  <div class="top"><div id="mtName"></div><div class="mini" id="mtCount"></div>
+    <div class="row"><button id="mtPlay">▶ Listen</button><button id="mtSkip">Skip song</button><button id="mtUndo">Undo</button><button id="mtClose" class="go">Close</button></div></div>
+  <div id="mtGrid"></div>
+  <div id="mtBig" hidden><img id="mtBigImg" alt=""><div class="row"><button id="mtUse" class="go">USE THIS PICTURE</button><button id="mtBack">Back</button></div></div>
+</div>
 
 <div id="control"><div class="wrap">
   <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-dev5 · Volumetric tunnel (test build)</small><small id="stor"></small></header>
@@ -150,6 +165,7 @@ label.ck{display:flex;gap:6px;align-items:center}
       <div class="row"><b>Import songs and artworks</b> <input type="file" id="imp" multiple accept="audio/*,image/*,.flac,.wav,.mp3,.m4a,.aac,.ogg,.webp"></div>
       <div class="mini">Select many files at once. A song and an image with the same file name (e.g. "05 Bitter Sweet.mp3" + "05 Bitter Sweet.jpg") are paired automatically. Files stay on this tablet.</div>
       <pre class="rep" id="impLog" hidden></pre>
+      <div class="row"><button id="bMatch" class="go">MATCH PICTURES (tap, no renaming)</button></div>
       <div class="row"><input id="search" placeholder="Search" style="flex:1"><span id="libCount" class="mini"></span></div>
       <div class="list" id="libList"></div>
     </div>
@@ -3252,6 +3268,44 @@ async function sysInfo(){
     'last backup ' + (m ? new Date(m.at).toLocaleString() : 'never') + (m && Date.now() - m.at < 14*864e5 ? '' : '  ← please export a backup');
   $('lastLog').textContent = (lastReport || 'no session yet') + '\n\n--- session log ---\n' + fullLog.slice(-60).join('\n');
 }
+
+/* ================= MATCH PICTURES (pair songs and artworks by tapping; file names do not matter) ================= */
+const MT = { skipped:new Set(), done:[], song:null, art:null, audio:null, url:null, big:null };
+function mtStop(){ if (MT.audio){ MT.audio.pause(); MT.audio = null; } freeURL(MT.url); MT.url = null; $('mtPlay').textContent = '▶ Listen'; }
+function mtHideBig(){ $('mtBig').hidden = true; $('mtBigImg').removeAttribute('src'); freeURL(MT.big); MT.big = null; MT.art = null; }
+async function mtShow(){
+  mtStop(); mtHideBig();
+  const open = LIB.songs.filter(s => !artById(s.artworkIds[0]));
+  MT.song = open.find(s => !MT.skipped.has(s.id)) || null;
+  $('mtName').textContent = MT.song ? MT.song.title : (open.length ? 'Done for now' : 'All songs have a picture ✓');
+  $('mtCount').textContent = open.length + ' song(s) still need a picture. Every choice is saved immediately.';
+  $('mtPlay').disabled = $('mtSkip').disabled = !MT.song; $('mtUndo').disabled = !MT.done.length;
+  const box = $('mtGrid'); box.innerHTML = '';
+  if (!MT.song) return;
+  if (!LIB.arts.length){ box.textContent = 'No pictures yet. Close, then import your pictures.'; return; }
+  const used = new Set(LIB.songs.flatMap(s => s.artworkIds));
+  for (const a of LIB.arts.slice().sort((x, y) => used.has(x.id) - used.has(y.id))){
+    const im = document.createElement('img'); im.alt = a.name; if (used.has(a.id)) im.className = 'used';
+    im.src = await thumbFor(a); im.onclick = () => mtPreview(a); box.appendChild(im);
+  }
+  $('match').scrollTop = 0;
+}
+async function mtPreview(a){
+  try { const f = await fsRead(a.file); mtHideBig(); MT.art = a; MT.big = mkURL(f); $('mtBigImg').src = MT.big; $('mtBig').hidden = false; }
+  catch(e){ alert('This picture file is missing. Import it again.'); }
+}
+$('bMatch').onclick = () => { if (running){ setMsg('Stop the show first.'); return; } MT.skipped.clear(); MT.done = []; $('match').hidden = false; mtShow(); };
+$('mtUse').onclick = async () => { const s = MT.song, a = MT.art; if (!s || !a) return; MT.art = null; s.artworkIds = [a.id]; await dbPut('songs', s); MT.done.push(s); mtShow(); };
+$('mtBack').onclick = mtHideBig;
+$('mtSkip').onclick = () => { if (MT.song){ MT.skipped.add(MT.song.id); mtShow(); } };
+$('mtUndo').onclick = async () => { const s = MT.done.pop(); if (!s) return; s.artworkIds = []; await dbPut('songs', s); MT.skipped.delete(s.id); mtShow(); };
+$('mtPlay').onclick = async () => {
+  if (MT.audio){ mtStop(); return; }
+  const s = MT.song; if (!s) return;
+  try { const f = await fsRead(s.file); if (MT.song !== s || MT.audio) return; MT.url = mkURL(f); MT.audio = new Audio(MT.url); $('mtPlay').textContent = '■ Stop'; await MT.audio.play(); }
+  catch(e){ mtStop(); }
+};
+$('mtClose').onclick = () => { mtStop(); mtHideBig(); $('match').hidden = true; refreshUI(); };
 
 /* ================= STARTUP ================= */
 (async function boot(){
