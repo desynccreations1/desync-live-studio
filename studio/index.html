@@ -6,11 +6,13 @@
 <meta name="theme-color" content="#000000">
 <title>DESYNC LIVE STUDIO</title>
 <!--
-  DESYNC LIVE STUDIO · M1 · M1.1 1.1.4
+  DESYNC LIVE STUDIO · M1 · M1.1 1.1.5
   One engine for every song and artwork. Auto DJ, Manual DJ, Library, Broadcast view.
   - Audio: the A2.1 graph (element -> song gain -> bus -> analyser -> destination, L/R splitter) and its
     recovery logic are preserved; only the 'ended' callback now advances the queue.
   - Visuals are disposable: any WebGL failure shows the static artwork and NEVER touches audio.
+  - 1.1.5 VORTEX VOLUME: the Universal Vortex is now a stack of lit cloud volumes (far -> near) inside the existing
+    cinematic shader. Same position, size, colour and beat behaviour as 1.1.4; no new context, loop or texture.
   - Private media stays on this tablet (OPFS / IndexedDB). Nothing is uploaded anywhere.
 -->
 <style>
@@ -109,7 +111,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.4</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.1 1.1.5</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -176,7 +178,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.1 1.1.4';
+const VERSION = 'M1.1 1.1.5';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -543,10 +545,10 @@ function readRing(delayFrames){ const n = Math.min(delayFrames|0, Math.min(ringP
 
 
 /* ================= WEBGL2 RENDERER (disposable) ================= */
-const TIERS = [ { name:'LOW',    scale:0.5,  dust:1536,  shards:24, fog:1 },
-                { name:'MEDIUM', scale:0.6,  dust:3072,  shards:32, fog:2 },
-                { name:'HIGH',   scale:0.7,  dust:6144,  shards:40, fog:3 },
-                { name:'ULTRA',  scale:0.75, dust:8192,  shards:48, fog:3 } ];
+const TIERS = [ { name:'LOW',    scale:0.5,  dust:1536,  shards:24, fog:1, vol:3 },
+                { name:'MEDIUM', scale:0.6,  dust:3072,  shards:32, fog:2, vol:4 },
+                { name:'HIGH',   scale:0.7,  dust:6144,  shards:40, fog:3, vol:5 },
+                { name:'ULTRA',  scale:0.75, dust:8192,  shards:48, fog:3, vol:6 } ];
 /* independent visual layers (preview toolbar) */
 const LAY = { fog:true, debris:true, vortex:true, camera:true, parallax:true, env:true, sky:true, original:false, soul:true };
 const MAX_DUST = 10240, MAX_SHARDS = 200;
@@ -1150,6 +1152,7 @@ uniform vec2 uRes, uHazeDir; uniform vec4 uCamV; uniform vec3 uAccent;
 uniform float uArtAspect, uLight, uSat, uBloom, uBloomThr, uSweepPos, uSweepAng, uSweepAmt, uShimmer, uShimT,
               uHaze, uHazeT, uContrast, uWarm, uVig, uOriginal, uPulse;
 uniform vec3 uVC, uVCol, uVCol2; uniform vec2 uWave, uShk; uniform float uVort, uVSw, uVIn, uVTw, uKickP, uFlash;
+uniform vec2 uVPar; uniform vec3 uSig; uniform float uVT, uVBr, uVHi; uniform int uVN;   // 1.1.5 volume: parallax, sigil keep-clear, time, bass breath, highs, layers
 out vec4 o;
 vec2 coverFit(vec2 a, float sa){
   if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
@@ -1185,34 +1188,84 @@ void main(){
   col = mix(col, cc*cc*(3.0 - 2.0*cc), uContrast);
   col *= vec3(1.0 + uWarm, 1.0 + uWarm*0.25, 1.0 - uWarm);
   col *= uLight * (1.0 + uPulse);                                    // beat light (amplitude set per tempo: WCAG-safe)
-  // 6. VORTEX (1.1.2): the Gravity Collapse vortex rebuilt from light, air and the artwork's own blurred colour.
-  //    Nothing in the artwork is bent: the swirl uses a heavily blurred copy, so faces, letters and edges stay intact.
+  // 6. VORTEX (1.1.5 volume). Same place, size, colour and beat behaviour as 1.1.4, but built as a short stack of
+  //    cloud volumes (far -> near) instead of one flat band pattern. Every layer has its own scale, turning speed,
+  //    beat push and parallax, so depth comes from real differences between layers, not from rotating one texture.
+  //    The core's light sits INSIDE the stack: clouds are lit from within, shadowed on their far side, silver-lined
+  //    where thin, scatter that light, and carry the artwork's own blurred colour. Nothing sharp in the artwork is
+  //    bent; typography and the Pulse Sigil stay clear. No hole, no ring, no tunnel: the centre is luminous cloud.
   vec2 vc = vec2(uVC.x, 1.0 - uVC.y);
   vec2 dv = (a - vc) * vec2(uArtAspect, 1.0); float rr = length(dv) / uVC.z;
   float ang = atan(dv.y, dv.x);
   float rk = rr / (1.0 + 0.2*uKickP);                                  // 1.1.4: every beat pushes the whole vortex structure outward
+  float vfree = free * (uSig.z > 0.0 ? mix(0.35, 1.0, smoothstep(0.7*uSig.z, 1.7*uSig.z, length((uv - uSig.xy)*vec2(sa, 1.0)))) : 1.0);
   if (uVort > 0.001 && rr < 2.5){
-    float bands = smoothstep(0.05, 0.9, sin(ang*3.0 + log(rk + 0.03)*6.0 - uVSw));   // 1.1.4: thicker arms
-    vec3 vcol = uVCol;
+    vec3 vcol = mix(wide*1.5 + 0.03, mix(uVCol, uVCol2, smoothstep(0.2, 1.1, rr)), 0.6);
     if (rr < 1.35){                                                                     // the expensive part only inside the vortex
-      float m = (1.0 - smoothstep(0.5, 1.35, rk)) * smoothstep(0.0, 0.22, rk);
-      float tw = uVTw * (1.0 - min(rr/1.4, 1.0)) * 1.6 + uVSw*0.25;
-      float cs = cos(tw), sn = sin(tw);
-      vec2 dvr = vec2(cs*dv.x - sn*dv.y, sn*dv.x + cs*dv.y);
-      vec3 sw = textureLod(uArt, vc + dvr/vec2(uArtAspect, 1.0), 4.5).rgb;
-      float tun = textureLod(uNoise, vec2(ang*0.159155, 0.25/(rk + 0.12) + uVIn*0.35), 2.0).r;
-      float smoke = smoothstep(0.42, 0.8, tun);
-      vec3 arm = mix(uVCol, uVCol2, smoothstep(0.2, 1.1, rr));                      // the vortex's own palette, inner -> outer
-      vcol = mix(sw*1.5 + 0.03, arm, 0.6);
       float e = uVort + 0.9*uKickP;
-      col *= 1.0 - 0.24*(1.0 - bands)*m*min(e, 1.2)*free;                            // 1.1.4: shade between the arms: reads on bright artworks
-      col += vcol * (bands*0.6 + smoke*0.85) * m * e * 0.55 * free;                  // spiral arms + smoke tunnel
-      col += sw * m * smoothstep(0.0, 1.0, uVort) * 0.18 * free;                       // the artwork's own light, swirling
-      col += mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash) * exp(-rr*rr*7.0) * (0.12*uVort + 0.45*uKickP + 0.8*uFlash) * free; // core (desaturated when it flashes: no saturated-red flash)
-    } else vcol = mix(wide*1.5 + 0.03, uVCol2, 0.6);
-    float wf = (rr - uWave.x)/0.26;                                                   // 1.1.4: thicker pressure front
-    float wb = (rr - uWave.x + 0.32)/0.2; col *= 1.0 - 0.16*exp(-wb*wb)*uWave.y*free;  // a darker trough behind it: pressure, not just light                                                     // kick pressure wave: a spiral-shaped
-    col += vcol * exp(-wf*wf) * uWave.y * (0.35 + 0.65*bands) * (1.0 - smoothstep(1.2, 2.5, rr)) * 0.55 * free;   // front, never a plain ring
+      float m = 1.0 - smoothstep(0.30, 1.40, rk);                                       // 1.1.4 reach (1.35 R), but a longer, softer fall-off
+      float vis = m * vfree * clamp(0.30 + 0.55*min(e, 1.2), 0.0, 0.95);
+      vec3 coreC = mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash);                           // desaturated when it flashes: no saturated-red flash
+      float coreG = exp(-rr*rr*7.0) * (0.12*uVort + 0.45*uKickP + 0.8*uFlash) * vfree;
+      float heart = exp(-rr*rr*2.4) * (0.10 + 0.10*min(e, 1.2)) * vfree;                  // a broad, soft luminous heart (no ring, no hole)
+      vec3 acc = col + coreC * (coreG*0.55 + heart*0.5);                                // the light inside: behind the near clouds
+      float fn = float(uVN);
+      for (int i = 0; i < 6; i++){
+        if (i >= uVN) break;
+        float zf = (float(i) + 0.5)/fn;                                                 // 0 = far, 1 = near
+        // parallax + breathing (bass swells the cloud body) + depth-dependent beat push (near layers move most)
+        vec2 p = dv/uVC.z - uVPar*(zf - 0.45);
+        p *= 1.0 - 0.07*uVBr*(0.4 + zf);
+        float r = length(p) / (1.0 + 0.2*uKickP*(0.55 + 0.9*zf));
+        // differential turning: far layers turn faster, near ones slower; twist is strongest near the centre
+        float rot = (uVSw*0.22 + uVTw*(1.0 - min(r/1.5, 1.0))*1.9) * mix(1.0, 0.55, zf);
+        float cs = cos(rot), sn = sin(rot);
+        vec2 pr = vec2(cs*p.x - sn*p.y, sn*p.x + cs*p.y);
+        float fz = float(i);
+        float sq = mix(0.050, 0.034, zf);                                               // far = finer billows, near = broad ones (the shared noise has ~5-texel features)
+        vec2 q = pr*sq + vec2(fz*0.37, fz*0.61);
+        // organic turbulence: a large slow domain warp, drifting at its own speed per depth (highs add a little)
+        vec2 wv = (textureLod(uNoise, q*0.45 + vec2(uVT*0.0031, -uVT*0.0024)*(1.0 + zf), 1.0).rg - 0.5)*0.26;
+        vec2 qn = q + wv*(1.0 + 0.4*uVHi) + vec2(-uVT*0.0050, uVT*0.0037)*(0.6 + zf);
+        float nA = (textureLod(uNoise, qn, 0.0).r - 0.5)*1.7;                           // billows (contrast-stretched)
+        float nB = (textureLod(uNoise, q*2.5 - wv*0.5 + vec2(uVT*0.0090, -uVT*0.0060), 0.5).g - 0.5)*1.5;   // finer wisps
+        float cl = 0.5 + nA*0.70 + nB*0.30;
+        // the vortex's own arm structure, carried softly BY the clouds (phase and speed differ per layer: no flat painted spiral)
+        float arms = sin((ang + rot)*3.0 + log(r + 0.06)*5.0 - uVSw*0.40*(1.0 - 0.4*zf) + fz*2.1);
+        float armF = 0.52 + 0.48*smoothstep(-0.3, 0.85, arms);
+        float thr = 0.49 - 0.05*min(e, 1.2) - 0.03*uVBr;
+        float core = 0.38 + 0.62*smoothstep(0.0, 0.50, r);                              // thinner in the middle: the inner light shows through
+        float ex = mix(0.88, 1.12, zf);                                                // near layers reach a little further than far ones
+        float env = 1.0 - smoothstep(0.35*ex, 1.45*ex, r*(1.0 + 0.45*(nA - 0.1)));            // ragged outer edge, never a clean disc
+        float dens = smoothstep(thr, thr + 0.22, cl) * env * core * armF;
+        // volumetric shadow: density a short step TOWARD the core; if it is denser there, we are in its shadow
+        vec2 toL = -pr * (0.013*inversesqrt(dot(pr, pr) + 1e-6));
+        float dl = smoothstep(thr, thr + 0.22, 0.5 + (textureLod(uNoise, qn + toL, 0.0).r - 0.5)*1.19 + nB*0.30) * env * core * armF;
+        float shade = clamp(0.50 + 2.4*(dens - dl), 0.06, 1.0);
+        float lz = 1.0 - 0.5*abs(zf - 0.45);
+        float li = (0.14 + 1.75/(1.0 + 3.2*r*r)) * lz * (1.0 + 0.30*uKickP);            // light from the core, falling off with distance
+        vec3 sw = textureLod(uArt, vc + pr*uVC.z/vec2(uArtAspect, 1.0), 4.8).rgb;        // the artwork's own blurred colour rides the cloud
+        vec3 arm = mix(uVCol, uVCol2, smoothstep(0.2, 1.1, r));                         // the vortex's own palette, inner -> outer
+        vec3 litC = mix(sw*1.6 + 0.04, arm, 0.65);
+        vec3 shdC = mix(wide, soft, 0.5)*0.40 + arm*0.03;                               // shadow side: the scene's darker tone, not black
+        float lt = clamp(li*shade, 0.0, 1.0); lt = lt*lt*(3.0 - 2.0*lt);
+        vec3 C = mix(shdC, litC, lt);
+        C += coreC * (1.0 - dens) * li * smoothstep(0.1, 0.9, zf) * 0.55;               // silver lining: near layers glow at thin edges (lit from behind)
+        C += coreC * li*li * (0.10 + 0.22*(1.0 - zf)) * dens;                           // in-scatter: the cloud body glows with the core's light, strongest deep inside
+        C = mix(C, wide*1.3 + 0.02, 0.22*(1.0 - zf));                                   // atmospheric perspective: far layers drift toward the scene's haze
+        float al = clamp(dens * vis * mix(0.62, 0.42, zf), 0.0, 0.70);
+        acc = mix(acc, C, al);
+      }
+      acc += coreC * (coreG*0.45 + heart*0.25);                                         // and a little in front: scattered by the haze
+      acc += (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453) - 0.5)/255.0;   // dither: no banding after stream compression
+      col = acc;
+    }
+    // kick pressure wave: a broken, cloud-textured surge (never a plain ring)
+    float wn = textureLod(uNoise, vec2(ang*0.159155 + uVT*0.02, rr*0.45 - uVT*0.05), 2.0).r;
+    float wm = 0.40 + 0.60*smoothstep(0.34, 0.66, wn);
+    float wf = (rr - uWave.x)/0.26;
+    float wb = (rr - uWave.x + 0.32)/0.2; col *= 1.0 - 0.16*exp(-wb*wb)*uWave.y*vfree;   // a darker trough behind it: pressure, not just light
+    col += vcol * exp(-wf*wf) * uWave.y * wm * (1.0 - smoothstep(1.2, 2.5, rr)) * 0.55 * vfree;
   }
   if (uShk.y > 0.001){                                                                  // DROP: one torn shock front crosses the frame
     float rs = rr * uVC.z;
@@ -1275,7 +1328,7 @@ function textMask(img){
 const CINE = { on:false, seed:1, cx:0.5, cy:0.5, z:1.04, vx:0, vy:0, vz:0, shot:{ x:0.5, y:0.5, z:1.04 }, zSec:1.04, nextShot:0, coolT:0,
   Sslow:0.5, shimT:0, hazeT:0, sweepPos:-1.4, sweepSpd:0.05, sweepAng:0.5, warmDir:1, part:'motes', wind:[0.6, -0.05, -0.6], box:null,
   zMax:1.08, bloom:0.3, prog:0, haze:0.6, swell:0, rnd:Math.random, drift:[0, 0, 0, 0], lastDrop:-1, shots:0, cuts:0,
-  vcx:0.5, vcy:0.5, vc:[0.5, 0.45, 0.26], vs:[0.5, 0.45, 0.26], vort:0, vSw:0, vIn:0, vTw:0, kickP:0, accA:0, shardK:0, wave:[0, 0], shk:[0, 0], flash:0, bl:0, beatAmp:0 };
+  vcx:0.5, vcy:0.5, vc:[0.5, 0.45, 0.26], vs:[0.5, 0.45, 0.26], vort:0, vSw:0, vIn:0, vTw:0, kickP:0, accA:0, shardK:0, wave:[0, 0], shk:[0, 0], flash:0, bl:0, beatAmp:0, volT:0, vBr:0, vHi:0 };
 function mulberry(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function hashStr(s){ let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
 /* allowed view-centre range for a zoom: inside the image and keeping the detected typography fully in frame */
@@ -1303,6 +1356,7 @@ function cineInit(song, img, textInfo){
   if (b && f[0] > b.x0 - 0.1 && f[0] < b.x1 + 0.1 && f[1] > b.y0 - 0.12 && f[1] < b.y1 + 0.12) f[1] = (b.y0 + b.y1)/2 > 0.5 ? clamp(b.y0 - 0.2, 0.3, 0.68) : clamp(b.y1 + 0.2, 0.3, 0.68);
   CINE.vc = [f[0], f[1], R];
   CINE.Sslow = F.S; CINE.coolT = 0; CINE.swell = 0; CINE.lastDrop = -1; CINE.vx = CINE.vy = CINE.vz = 0;
+  CINE.volT = rnd()*40; CINE.vBr = 0; CINE.vHi = 0;                  // 1.1.5: cloud-volume clock + smoothed bass/high
   CINE.vSw = rnd()*10; CINE.vIn = rnd()*10; CINE.wave = [0, 0]; CINE.shk = [0, 0]; CINE.flash = 0; CINE.shots = 0; CINE.cuts = 0;
   CINE.zSec = 1.035; CINE.shot = { x:0.5, y:0.5, z:CINE.zSec }; CINE.cx = CINE.vcx = 0.5; CINE.cy = CINE.vcy = 0.5; CINE.z = CINE.zSec;
   CINE.nextShot = performance.now() + 9000 + rnd()*6000;
@@ -1401,6 +1455,9 @@ function cineUpdate(now, dt){
   CINE.vSw += dt*(0.6*D.sp.sw + 0.3) + 3.2*beat*dt + 6*CINE.accA*dt;  // every beat throws the spiral forward, accents further
   D.ph.tr += 2.5*CINE.accA*dt;                                        // accent: debris accelerates
   CINE.vIn = D.ph.inf;
+  CINE.vBr += (F.bassN*(0.5 + 0.5*kick) - CINE.vBr)*(1 - Math.exp(-dt/0.18));   // 1.1.5: bass swells the clouds (breathing, not flicker)
+  CINE.vHi += (hiF - CINE.vHi)*(1 - Math.exp(-dt/0.4));
+  CINE.volT += dt*(0.040 + 0.06*en + 0.10*CINE.accA + 0.05*aft);           // cloud turbulence drifts faster with energy and accents
   const dd = D.dropDt;
   CINE.shk = (dd >= 0 && dd < 1.8) ? [dd*1.25, Math.pow(1 - dd/1.8, 1.5)*1.1*Math.min(D.inten, 1.2)] : [0, 0];
   CINE.flash = (dd >= 0 && dd < 0.7) ? Math.exp(-dd/0.15) : 0;
@@ -1443,6 +1500,11 @@ function cineBg(W, H, now){
   gl.uniform1f(u.uVort, vo ? CINE.vort : 0); gl.uniform1f(u.uVSw, CINE.vSw); gl.uniform1f(u.uVIn, CINE.vIn); gl.uniform1f(u.uVTw, CINE.vTw);
   gl.uniform1f(u.uKickP, vo ? CINE.kickP : 0); gl.uniform2f(u.uWave, CINE.wave[0], vo ? CINE.wave[1] : 0);
   gl.uniform2f(u.uShk, CINE.shk[0], vo ? CINE.shk[1] : 0); gl.uniform1f(u.uFlash, vo ? CINE.flash : 0);
+  // 1.1.5 cloud volume: layer count follows the quality tier; parallax from the camera's offset from the vortex axis plus a slow sway
+  const aa = G.artAspect, Rv = CINE.vc[2], ts = now/1000, cx = cam ? CINE.vcx : 0.5, cy = cam ? CINE.vcy : 0.5;
+  gl.uniform1i(u.uVN, TIERS[tier].vol || 3); gl.uniform1f(u.uVT, CINE.volT); gl.uniform1f(u.uVBr, CINE.vBr); gl.uniform1f(u.uVHi, CINE.vHi);
+  gl.uniform2f(u.uVPar, clamp((cx - CINE.vc[0])*aa/Rv*0.35, -0.45, 0.45) + 0.06*Math.sin(ts*0.071), clamp((cy - (1 - CINE.vc[1]))/Rv*0.35, -0.45, 0.45) + 0.045*Math.cos(ts*0.053));
+  gl.uniform3f(u.uSig, SOUL.x, 1 - SOUL.y, (SOUL.on && LAY.soul && !SOUL.broken) ? SOUL.w*(W/H)*0.58 : 0);   // keep the vortex clouds clear of the Pulse Sigil
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
 
