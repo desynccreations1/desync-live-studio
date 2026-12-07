@@ -98,7 +98,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="tools" hidden>
   <button id="tSkip">Skip ▶▶</button><button id="tPause">Pause</button><button id="tDrop">Cinematic event</button><button id="tOrig">CINEMATIC</button>
   <button data-l="fog">Fog</button><button data-l="debris">Particles</button><button data-l="vortex">Vortex</button>
-  <button data-l="vol">Vortex 3D</button><button data-l="spark">Sparkles</button><button data-l="wx">Weather</button><button id="tWx">Wx: auto</button><button data-l="afterglow">Afterglow</button><button data-l="soul">Sigil</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
+  <button data-l="vol">Vortex 3D</button><button data-l="spark">Sparkles</button><button data-l="wx">Weather</button><button id="tView">View: tunnel</button><button id="tWx">Wx: auto</button><button data-l="afterglow">Afterglow</button><button data-l="soul">Sigil</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
 </div>
 <div id="panel" hidden><div class="box">
   <button id="pSkip">Skip song</button><button id="pPause">Pause</button><button id="pHud">Diagnostics</button>
@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-dev2 · Volumetric vortex (test build)</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-dev3 · Volumetric tunnel (test build)</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -178,7 +178,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.2 1.2.0-dev2 VOLUMETRIC';
+const VERSION = 'M1.2 1.2.0-dev3 TUNNEL';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -379,6 +379,21 @@ function analyse(now, dt){
   F.groove += (grooveT - F.groove)*(1 - Math.exp(-dt/(grooveT ? 0.5 : 1.2)));
   F.trans = Math.max(F.trans*Math.exp(-dt/0.15), F.kPulse*F.kStr);
   F.energy += ((0.4*F.S + 0.3*F.bassN + 0.3*F.groove) - F.energy)*(1 - Math.exp(-dt/0.4));
+  { // 1.2.0-dev3 read-only features: spectral flux (onsets), sustained tonal energy (violin, pads, voices), slow spectral centroid
+    const b0 = bin(150), b1 = Math.min(fr.length - 1, bin(6000)), bT = bin(4000); let fx = 0, n = 0, mx = -200, sm = 0, nb = 0, cw = 0, pw = 0;
+    if (!F.pfr || F.pfr.length !== fr.length) F.pfr = new Float32Array(fr.length).fill(-120);
+    for (let i = b0; i <= b1; i++){
+      const v = isFinite(fr[i]) ? Math.max(fr[i], -120) : -120, d = v - F.pfr[i]; if (d > 0) fx += d; F.pfr[i] = v; n++;
+      if (i <= bT){ sm += v; nb++; if (v > mx) mx = v; }
+      const pwr = Math.pow(10, v/10); pw += pwr; cw += pwr*Math.log2(Math.max(i*hz, 100)/100);
+    }
+    const fluxRaw = clamp(fx/Math.max(n, 1)/4, 0, 1);
+    F.flux = Math.max(fluxRaw, (F.flux || 0)*Math.exp(-dt/0.12));
+    const tonal = clamp((mx - sm/Math.max(nb, 1) - 8)/22, 0, 1);
+    const susT = clamp(F.midN, 0, 1)*tonal*(1 - clamp(F.trans*1.2, 0, 0.8))*(1 - 0.4*F.groove), s0 = F.sus || 0;
+    F.sus = s0 + (susT - s0)*(1 - Math.exp(-dt/(susT > s0 ? 0.7 : 1.4)));
+    const c0 = F.cent === undefined ? 0.5 : F.cent; F.cent = c0 + (clamp(cw/Math.max(pw, 1e-12)/6.3, 0, 1) - c0)*(1 - Math.exp(-dt/1.2));
+  }
 }
 
 
@@ -500,7 +515,7 @@ function direct(now, dt){
               fog: 0.010 + 0.018*S + 0.012*G + 0.03*a + 0.05*aft,
               flow: 0.25 + 0.12*S + 0.08*G + 0.10*a,
               sw: 0.25 + 0.5*S + 0.5*G + 2.4*a + 1.2*aft,
-              cam: 0.05 + 0.04*S + 0.03*G + 0.10*a };
+              cam: 0.02 + 0.04*S + 0.03*G + 0.10*a };
   const rate = phase === 'COLLAPSE' ? 2.5 : 0.8;
   for (const key in T){ D.sp[key] = approach(D.sp[key], T[key], rate, dt); D.ph[key] += D.sp[key] * dt; }
   // bass drives the rocks: every kick adds a decaying surge to the travel phase (integrated -> no jumps)
@@ -537,7 +552,7 @@ function direct(now, dt){
 /* Temporal desync: ring buffer of director state; each layer reads it with its own delay */
 const RING = 64, ring = []; let ringPos = 0;
 function pushRing(){ ring[ringPos % RING] = { dropDt: D.dropDt, gy: D.gy, conv: D.conv, energy: F.energy, trans: F.trans, high: F.highN,
-  tr: D.ph.tr, orb: D.ph.orb, inf: D.ph.inf };
+  tr: TN.tr, orb: TN.orb, inf: TN.inf };
   ringPos++; }
 function readRing(delayFrames){ const n = Math.min(delayFrames|0, Math.min(ringPos, RING) - 1);
   return ring[(ringPos - 1 - Math.max(0, n) + RING*4) % RING]; }
@@ -696,7 +711,7 @@ const PROF = `float prof(float x){ return x <= 0.0 ? 0.0 : (1.0-exp(-5.0*x))*exp
 const VS_SH = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed; layout(location=2) in float aSize;
-uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uTravel, uOrbit, uInflow, uPortalR, uKick, uSzK;
+uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uTravel, uOrbit, uInflow, uPortalR, uKick, uSzK, uFl; uniform vec2 uVPs;
 uniform sampler2D uProt; uniform vec4 uCamV; uniform vec2 uRes; uniform float uArtAspect, uProtOn;
 uniform vec3 uCamPos, uPortal; uniform vec2 uShake;
 out vec2 vLc; out float vDepth; out vec4 vSeed; out vec2 vTilt; out float vHit; out float vGlow; out vec2 vToL;
@@ -707,12 +722,12 @@ void main(){
   vec3 s = aSeed.xyz; float t = uTime, sz = aSize, spinK = 1.0;
   vec3 p;
   if (fam == 0){                 // heavy architectural fragments: slow approach, recycled far away
-    float z = 3.0 + mod(aHome.z - 3.0 - uTravel*0.45*(0.6 + 0.4*s.x) - t*0.06*(0.5 + s.y), 12.0);   // 1.2.0-dev2: faster approach + a clock term: never frozen
+    float z = 3.0 + mod(aHome.z - 3.0 - uTravel*0.45*(0.6 + 0.4*s.x) - uFl*0.06*(0.5 + s.y), 12.0);   // 1.2.0-dev2: faster approach + a clock term: never frozen
     float Wd = z*uTan*uAspect*1.25, Hd = z*uTan*1.25;
     vec2 hs = aHome.xy / aHome.z * z;
-    float vx = (s.y - 0.5)*0.9 + 0.08*(s.x - 0.5), vy = (s.z - 0.5)*0.30;                           // own world velocity: screen speed ~ 1/depth = parallax
-    p = vec3(mod(hs.x + vx*t + Wd, 2.0*Wd) - Wd, mod(hs.y + vy*t + Hd, 2.0*Hd) - Hd, z);
-    p.x += sin(t*0.13 + s.y*6.283)*0.5; p.y += sin(t*0.10 + s.z*6.283)*0.3;
+    float vx = (s.y - 0.5)*2.4 + 0.2*(s.x - 0.5), vy = (s.z - 0.5)*0.8;                           // own world velocity: screen speed ~ 1/depth = parallax
+    p = vec3(mod(hs.x + vx*uFl + Wd, 2.0*Wd) - Wd, mod(hs.y + vy*uFl + Hd, 2.0*Hd) - Hd, z);
+    p.x += sin(uFl*0.13 + s.y*6.283)*0.5; p.y += sin(uFl*0.10 + s.z*6.283)*0.3;
     float edge = min(Wd - abs(p.x), Hd - abs(p.y));
     sz *= 1.6 * (1.0 - smoothstep(12.5, 15.0, z)) * smoothstep(0.0, 0.9, edge); spinK = 0.7;
   } else if (fam == 1){          // orbital trajectories around the portal
@@ -748,12 +763,13 @@ void main(){
     sz = fam == 0 ? 0.07*z*uTan*(1.0 - exp(-sz/(0.07*z*uTan))) : min(sz, 0.045*z*uTan);   // 1.2.0-dev2: soft limit for the big rocks: size keeps following depth                     // projected radius <= 3 % / 2.25 % of the frame height
     sz *= smoothstep(2.4, 4.0, z);                                        // nothing comes close to the lens
     vec2 c0 = v.xy/(z*uTan); c0.x /= uAspect; vec2 uc = c0*0.5 + 0.5;    // screen position of the fragment centre
+    sz *= mix(0.08, 1.0, smoothstep(0.26, 0.62, length((c0 - uVPs)*vec2(uAspect, 1.0))));   // 1.2.0-dev3: the open axis of the tunnel stays clear
     sz *= smoothstep(0.03, 0.12, uc.x)*smoothstep(0.03, 0.12, 1.0 - uc.x)*smoothstep(0.03, 0.12, uc.y)*smoothstep(0.03, 0.12, 1.0 - uc.y);
     float sa = uRes.x/uRes.y; vec2 au = uc;
     if (uArtAspect > sa) au.x = (au.x - 0.5)*sa/uArtAspect + 0.5; else au.y = (au.y - 0.5)*uArtAspect/sa + 0.5;
     sz *= 1.0 - smoothstep(0.02, 0.25, textureLod(uProt, (au - 0.5)/uCamV.z + uCamV.xy, 1.0).r);   // never over typography
   }
-  float ang2 = aSeed.x*6.283 + uTravel*spinK*(0.12 + 0.25*aSeed.y) + t*0.05 + pr*aSeed.z*7.0;
+  float ang2 = aSeed.x*6.283 + uTravel*spinK*(0.12 + 0.25*aSeed.y) + uFl*0.05 + pr*aSeed.z*7.0;
   mat2 R = mat2(cos(ang2), -sin(ang2), sin(ang2), cos(ang2));
   vec2 sp = (v.xy + R*(corner*sz*smoothstep(1.0, 2.2, z))) / (z*uTan);   // shards never fill the lens
   sp.x /= uAspect;
@@ -817,7 +833,7 @@ const VS_DU = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 aHome; layout(location=1) in vec4 aSeed;
 uniform float uTime, uDropDt, uGrav, uConv, uExpl, uTan, uAspect, uPointScale, uHigh, uTrans, uEnergy;
-uniform float uTravel, uOrbit, uInflow, uBurst, uPortalR, uVortex, uKick, uPortalOn, uPartGain, uPtSize; uniform vec3 uWind;
+uniform float uTravel, uOrbit, uInflow, uBurst, uPortalR, uVortex, uKick, uPortalOn, uPartGain, uPtSize, uFl; uniform vec2 uVPs; uniform vec3 uWind;
 uniform vec3 uCamPos, uPortal; uniform vec2 uShake;
 out float vA; out float vWarm;
 ${PROF}
@@ -848,8 +864,8 @@ void main(){
     p = mix(p, uPortal + bd*uBurst*(2.0 + 3.0*s.x), w);
     vis = max(vis*(1.0 - w), w*(1.0 - uBurst/3.0));
   }
-  if (uPartGain > 1.5){ vec3 q = p*0.18 + vec3(0.0, 0.0, uTime*0.12);   // curl-like swirl, divergence-free sine potentials
-    p += vec3(cos(q.y*2.1 + uTime*0.3), -sin(q.x*1.7 - uTime*0.25), cos(q.x*1.3 + q.y*1.9))*(0.35 + 0.9*uEnergy)*s.y; }
+  if (uPartGain > 1.5){ vec3 q = p*0.18 + vec3(0.0, 0.0, uFl*0.12);   // curl-like swirl, divergence-free sine potentials
+    p += vec3(cos(q.y*2.1 + uFl*0.3), -sin(q.x*1.7 - uFl*0.25), cos(q.x*1.3 + q.y*1.9))*(0.35 + 0.9*uEnergy)*s.y; }
   p += normalize(p - uPortal + 1e-3) * uKick * 0.2 * s.x;
   float c = uConv*(0.5 + 0.5*s.x);
   p = mix(p, uPortal + (p - uPortal)*0.15, c*0.8);
@@ -866,6 +882,7 @@ void main(){
   float glow = exp(-dot(dp, dp)/(uPortalR*uPortalR*5.0));
   vA = min(0.45*uPartGain, (0.08 + 0.22*uHigh*aSeed.x + 0.3*uTrans*step(0.75, aSeed.y) + 0.5*pr + 0.3*c + 0.1*uEnergy + 0.25*glow*uVortex)*uPartGain) * fog * vis;
   if (uPartGain > 1.5 && aSeed.y > 0.82) vA *= 0.7 + 0.9*max(0.0, sin(uTime*(5.0 + 9.0*aSeed.x) + aSeed.z*60.0))*(0.5 + uHigh);   // sparkle
+  vA *= mix(0.12, 1.0, smoothstep(0.26, 0.62, length((sp - uShake - uVPs)*vec2(uAspect, 1.0))));   // 1.2.0-dev3: keep the tunnel axis clear
   vWarm = aSeed.z;
 }`;
 const FS_DU = `#version 300 es
@@ -1030,7 +1047,7 @@ function render(now){
   gl.useProgram(G.shd.p); gl.bindVertexArray(G.vaoSh); const u = G.shd.u;
   gl.uniform1f(u.uTime, t); gl.uniform1f(u.uDropDt, rS.dropDt); gl.uniform1f(u.uGrav, rS.gy); gl.uniform1f(u.uConv, rS.conv);
   gl.uniform1f(u.uExpl, D.expl); gl.uniform1f(u.uTan, tn); gl.uniform1f(u.uAspect, asp);
-  gl.uniform1f(u.uTravel, rS.tr); gl.uniform1f(u.uOrbit, rS.orb); gl.uniform1f(u.uInflow, rS.inf); gl.uniform1f(u.uKick, kick);
+  gl.uniform1f(u.uTravel, rS.tr); gl.uniform1f(u.uFl, TN.fl); gl.uniform2f(u.uVPs, CINE.vs[0]*2 - 1, (1 - CINE.vs[1])*2 - 1); gl.uniform1f(u.uOrbit, rS.orb); gl.uniform1f(u.uInflow, rS.inf); gl.uniform1f(u.uKick, kick);
   gl.uniform3f(u.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(u.uPortalR, portalR);
   gl.uniform3f(u.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(u.uShake, shk[0], shk[1]);
   gl.uniform1f(u.uLight, env ? D.light : 1); gl.uniform1f(u.uCore, env ? D.core : 0); gl.uniform1f(u.uVortex, vortex);
@@ -1045,7 +1062,7 @@ function render(now){
   gl.useProgram(G.dus.p); gl.bindVertexArray(G.vaoDu); const v = G.dus.u;
   gl.uniform1f(v.uTime, t); gl.uniform1f(v.uDropDt, rD.dropDt); gl.uniform1f(v.uGrav, rD.gy); gl.uniform1f(v.uConv, rD.conv);
   gl.uniform1f(v.uExpl, D.expl); gl.uniform1f(v.uTan, tn); gl.uniform1f(v.uAspect, asp);
-  gl.uniform1f(v.uTravel, rD.tr); gl.uniform1f(v.uOrbit, rD.orb); gl.uniform1f(v.uInflow, rD.inf); gl.uniform1f(v.uBurst, burst); gl.uniform1f(v.uKick, kick);
+  gl.uniform1f(v.uTravel, rD.tr); gl.uniform1f(v.uFl, TN.fl); gl.uniform2f(v.uVPs, CINE.vs[0]*2 - 1, (1 - CINE.vs[1])*2 - 1); gl.uniform1f(v.uOrbit, rD.orb); gl.uniform1f(v.uInflow, rD.inf); gl.uniform1f(v.uBurst, burst); gl.uniform1f(v.uKick, kick);
   gl.uniform3f(v.uPortal, portal[0], portal[1], portal[2]); gl.uniform1f(v.uPortalR, portalR); gl.uniform1f(v.uVortex, vortex); gl.uniform1f(v.uPortalOn, SCN.portal ? 1 : (cine && LAY.vortex) ? 0.55 : 0); gl.uniform3f(v.uWind, ...((CINE.on && !SCN.portal) ? CINE.wind : [0.55, -0.12, -1.0])); gl.uniform1f(v.uPartGain, (CINE.on && !SCN.portal) ? 1.75 + 0.6*F.energy : 1.0); gl.uniform1f(v.uPtSize, (CINE.on && !SCN.portal) ? 1.0 + 1.3*(1 - F.groove) : 1.0); gl.uniform3f(v.uWarm, SCN.wave[0], SCN.wave[1]*0.97, SCN.wave[2]*0.9);
   gl.uniform1f(v.uPointScale, 11 * H / 810); gl.uniform1f(v.uHigh, rD.high); gl.uniform1f(v.uTrans, rD.trans); gl.uniform1f(v.uEnergy, rD.energy);
   gl.uniform1f(v.uLight, env ? D.light : 1); gl.uniform3f(v.uCamPos, cam[0], cam[1], cam[2]); gl.uniform2f(v.uShake, shk[0], shk[1]);
@@ -1162,7 +1179,7 @@ uniform float uArtAspect, uLight, uSat, uBloom, uBloomThr, uSweepPos, uSweepAng,
               uHaze, uHazeT, uContrast, uWarm, uVig, uOriginal, uPulse;
 uniform vec3 uVC, uVCol, uVCol2; uniform vec2 uWave, uShk; uniform float uVort, uVSw, uVIn, uVTw, uKickP, uFlash;
 uniform sampler2D uAG; uniform float uAGG; uniform vec3 uSigA;   // 1.2.0 Afterglow
-uniform sampler2D uVOL; uniform float uVOLG;                   // 1.2.0-dev2 volumetric vortex (low-res: rgb = light, a = occlusion)
+uniform sampler2D uVOL; uniform float uVOLG, uVOLM;                   // 1.2.0-dev2 volumetric vortex (low-res: rgb = light, a = occlusion)
 out vec4 o;
 vec2 coverFit(vec2 a, float sa){
   if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
@@ -1200,7 +1217,7 @@ void main(){
   col *= uLight * (1.0 + uPulse);                                    // beat light (amplitude set per tempo: WCAG-safe)
   float volA = 0.0;
   if (uVOLG > 0.0){                                                  // 1.2.0-dev2: raymarched vortex volume: near layers occlude (dark), deep layers glow
-    vec2 vts = 1.1/vec2(textureSize(uVOL, 0));                      // 4 taps: the low-resolution volume is smoothed, not blocky
+    vec2 vts = 1.6/vec2(textureSize(uVOL, 0));                      // 4 taps: the low-resolution volume is smoothed, not blocky
     vec4 vv = 0.25*(texture(uVOL, uv + vts) + texture(uVOL, uv - vts) + texture(uVOL, uv + vec2(vts.x, -vts.y)) + texture(uVOL, uv + vec2(-vts.x, vts.y)));
     volA = vv.a*uVOLG*free;
     col = col*(1.0 - 0.80*volA*(1.0 - 0.6*uKickP)) + vv.rgb*uVOLG*free;      // the occluding layers part on a kick: peaks rise, the troughs stay dark
@@ -1211,6 +1228,7 @@ void main(){
   vec2 dv = (a - vc) * vec2(uArtAspect, 1.0); float rr = length(dv) / uVC.z;
   float ang = atan(dv.y, dv.x);
   float rk = rr / (1.0 + 0.2*uKickP);                                  // 1.1.4: every beat pushes the whole vortex structure outward
+  float ringK = (uVOLM < 0.5 || uVOLM > 1.5) ? 1.0 : 0.0, cK = (uVOLM > 0.5 && uVOLM < 1.5) ? 0.5 : 1.0;   // 1.2.0-dev3: no screen-space rings while the tunnel is active
   if (uVort > 0.001 && rr < 2.5){
     float bands = smoothstep(0.05, 0.9, sin(ang*3.0 + log(rk + 0.03)*6.0 - uVSw));   // 1.1.4: thicker arms
     vec3 vcol = uVCol;
@@ -1225,17 +1243,17 @@ void main(){
       vec3 arm = mix(uVCol, uVCol2, smoothstep(0.2, 1.1, rr));                      // the vortex's own palette, inner -> outer
       vcol = mix(sw*1.5 + 0.03, arm, 0.6);
       float e = uVort + 0.9*uKickP;
-      if (uVOLG <= 0.0){
+      if (uVOLM < 0.5 || uVOLM > 1.5){
       col *= 1.0 - 0.24*(1.0 - bands)*m*min(e, 1.2)*free;                            // 1.1.4: shade between the arms: reads on bright artworks
       col += vcol * (bands*0.6 + smoke*0.85) * m * e * 0.55 * free;                  // spiral arms + smoke tunnel
       col += sw * m * smoothstep(0.0, 1.0, uVort) * 0.18 * free; }                       // the artwork's own light, swirling
-      col += mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash) * exp(-rr*rr*7.0) * (0.12*uVort + 0.45*uKickP + 0.8*uFlash) * free; // core (desaturated when it flashes: no saturated-red flash)
+      col += mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash) * exp(-rr*rr*7.0) * (0.12*uVort*cK + 0.45*uKickP*cK + 0.8*uFlash) * free; // core (desaturated when it flashes: no saturated-red flash)
     } else vcol = mix(wide*1.5 + 0.03, uVCol2, 0.6);
     float wf = (rr - uWave.x)/0.26;                                                   // 1.1.4: thicker pressure front
-    float wb = (rr - uWave.x + 0.32)/0.2; col *= 1.0 - 0.16*exp(-wb*wb)*uWave.y*free;  // a darker trough behind it: pressure, not just light                                                     // kick pressure wave: a spiral-shaped
-    col += vcol * exp(-wf*wf) * uWave.y * (0.35 + 0.65*bands) * (1.0 - smoothstep(1.2, 2.5, rr)) * 0.55 * free;   // front, never a plain ring
+    float wb = (rr - uWave.x + 0.32)/0.2; col *= 1.0 - 0.16*exp(-wb*wb)*uWave.y*free*ringK;  // a darker trough behind it: pressure, not just light                                                     // kick pressure wave: a spiral-shaped
+    col += vcol * exp(-wf*wf) * uWave.y * (0.35 + 0.65*bands) * (1.0 - smoothstep(1.2, 2.5, rr)) * 0.55 * free * ringK;   // front, never a plain ring
   }
-  if (uShk.y > 0.001){                                                                  // DROP: one torn shock front crosses the frame
+  if (uShk.y > 0.001 && ringK > 0.5){                                                   // DROP: one torn shock front crosses the frame
     float rs = rr * uVC.z;
     float tear = textureLod(uNoise, vec2(ang*0.31831, rs*0.5 - uShk.x*0.3), 1.0).r;
     float sf = (rs - uShk.x)/(0.035 + 0.03*tear);
@@ -1474,7 +1492,7 @@ function cineBg(W, H, now){
   gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, agOn ? AGS.tex[AGS.cur] : G.tNoise); gl.uniform1i(u.uAG, 4); gl.activeTexture(gl.TEXTURE0);
   gl.uniform1f(u.uAGG, agOn ? AGS.gain*(VOL.used ? 0.75 : 1)*(1 - 0.5*CINE.flash) : 0);   // never adds to a drop flash; calmer when the volume carries the depth
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, VOL.used ? VOL.tex : G.tNoise); gl.uniform1i(u.uVOL, 5); gl.activeTexture(gl.TEXTURE0);
-  gl.uniform1f(u.uVOLG, VOL.used ? smoothstep01(CINE.vort/0.12) : 0);
+  gl.uniform1f(u.uVOLG, VOL.used ? smoothstep01(CINE.vort/0.12) : 0); gl.uniform1f(u.uVOLM, VOL.used ? (VIEW.mode === 'combined' ? 2 : 1) : 0);
   gl.uniform3f(u.uSigA, SOUL.on ? SOUL.x : -9, 1 - SOUL.y, Math.max(0.01, SOUL.w*0.5*(W/H)));
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
@@ -1618,7 +1636,7 @@ function agLine(){
 }
 
 /* ======================================================================================================================
-   1.2.0-dev2  VOLUMETRIC VORTEX  ·  MICRO-SPARKLES  ·  WEATHER   (own code; techniques from the literature, no third-party shader code)
+   1.2.0-dev3  VOLUMETRIC TUNNEL  ·  MICRO-SPARKLES  ·  WEATHER   (own code; techniques from the literature, no third-party shader code)
    Techniques: low-resolution raymarch with few jittered steps (Toft, Bowles & Zimmermann 2016, arXiv:1609.05344; Schneider & Vos,
    Guerrilla, SIGGRAPH 2015: noise-eroded density, cheap lighting, march in a thin shell), 3D value noise built from the existing 2D noise
    texture (two slices + a blend), one domain-warp step, depth-dependent (differential) rotation, curl-style swirl for particles (Bridson 2007).
@@ -1628,84 +1646,94 @@ const VOL_H = [0, 160, 224, 288];                    // buffer rows per tier (LO
 const VOL_STEPS = [0, 12, 18, 26];   // 'cinema' ceiling: quality first, hardware optimisation is Phase D
 const FX_SPARK_N = [0, 220, 360, 520], FX_WX_N = [0, 240, 360, 520], FX_RIPPLE_N = 72;
 const VOL = { ok:false, on:!/[?&]vol=0\b/.test(location.search), used:false, p:null, tex:null, fbo:null, w:0, h:0, t:0, z:0, imp:0, lastKp:0, build:0, drop:0,
-              lastT:0, steps:0, gpuMs:-1, q:null, tq:null, why:'' };
+              lastT:0, steps:0, gpuMs:-1, q:null, tq:null, why:'', rot:0, drift:0, fr:[], lastFr:-9, kg:0.95, kw:0.12, fg:1.1, kt:[], kl:1 };
 const FX = { ok:false, spark:!/[?&]sp=0\b/.test(location.search), wxOn:!/[?&]wx=off\b/.test(location.search), pS:null, pW:null, mode:'off', prev:'off', f:1, nextSwitch:0,
              newScene:true, force:(/[?&]wx=(rain|snow|water)\b/.exec(location.search) || [])[1] || 'auto', t:0, lastT:0, kickRate:0, lastKp:0, own:'off', cyc:[], ci:0, drawn:0 };
 
 const FS_VOL = `#version 300 es
 precision highp float;
 uniform sampler2D uArt, uNoise;
-uniform vec2 uRes, uPar, uWave; uniform vec4 uCamV; uniform vec3 uVC, uVCol, uVCol2;
-uniform float uArtAspect, uTime, uZ, uSw, uTw, uKick, uBuild, uDrop, uTurb, uDens, uSteps, uShadow, uDetail; uniform vec2 uShk;
+uniform vec2 uRes, uVP, uCamO; uniform vec4 uCamV; uniform vec3 uVCol, uVCol2;
+uniform float uKG, uKW, uFG, uArtAspect, uTime, uZ, uRot, uDrift, uKick, uBuild, uDrop, uTurb, uDens, uSteps, uShadow, uDetail, uR0, uFov, uBend, uLa;
+uniform vec4 uF0, uF1, uF2, uDF;      // pressure fronts travelling down the tunnel: (depth position, amplitude, width, 0)
 out vec4 o;
 vec2 coverFit(vec2 a, float sa){
   if (uArtAspect > sa) a.x = (a.x-0.5)*sa/uArtAspect + 0.5; else a.y = (a.y-0.5)*uArtAspect/sa + 0.5;
   return a;
 }
-// 3D noise from the 2D noise texture: a 2D field sheared along z (continuous in depth: no slice seams, no jitter grain) + a second field for detail
+// 3D noise from the 2D noise texture: sheared along z (continuous in depth: no slice seams) + a second field for detail
 float n3(vec3 p){
-  vec2 q = p.xy*0.05 + vec2(0.016, 0.024)*p.z;
-  float a = textureLod(uNoise, q, 0.0).r, b = textureLod(uNoise, q*1.9 + vec2(0.37, 0.11) - vec2(0.008, 0.005)*p.z, 0.0).g;
+  vec2 q = p.xy*0.045 + vec2(0.08, 0.055)*p.z;
+  float a = textureLod(uNoise, q, 0.0).r, b = textureLod(uNoise, q*1.9 + vec2(0.37, 0.11) - vec2(0.045, 0.03)*p.z, 0.0).g;
   return clamp((a*0.7 + b*0.3 - 0.5)*3.0 + 0.5, 0.0, 1.0);
 }
+// a pressure front: the wall is pushed outward as the front passes, then recoils a little (compression, release)
+float frontK(float z, vec4 f){
+  if (f.y <= 0.0) return 0.0;
+  float d = f.x - z, w = f.z;
+  return f.y*(exp(-(d*d)/(w*w)) - 0.30*exp(-pow((d - 1.6*w)/(1.3*w), 2.0)));
+}
+vec2 bendAxis(float z){ float k = z/11.0; return uBend*k*k*vec2(sin(z*0.31 + 1.3*uDrift), cos(z*0.23 - 0.9*uDrift)); }
 void main(){
   vec2 uv = gl_FragCoord.xy / uRes; float sa = uRes.x/uRes.y;
-  vec2 a = (coverFit(uv, sa) - 0.5) / uCamV.z + uCamV.xy;                  // the same art-space mapping as the main pass
-  vec2 vc = vec2(uVC.x, 1.0 - uVC.y);
-  vec2 q = (a - vc) * vec2(uArtAspect, 1.0) / uVC.z; float rr = length(q);   // q: position in vortex radii
-  float m = 1.0 - smoothstep(0.95, 1.6, rr);                                // the vortex lives inside its disc: composition stays the artist's
-  if (m <= 0.002){ o = vec4(0.0); return; }
+  vec2 p = (uv - uVP)*vec2(sa, 1.0)*2.0/uFov;                              // screen position from the vanishing point, in half-heights
+  vec2 a = (coverFit(uv, sa) - 0.5) / uCamV.z + uCamV.xy;
   vec3 sw = textureLod(uArt, a, 5.0).rgb;                                  // the artwork's own colour here (heavily blurred)
-  vec3 tintN = mix(uVCol2, sw*1.4 + 0.02, 0.45), tintF = mix(uVCol, vec3(1.0), 0.35);
-  float jit = fract(fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453) + fract(uTime*3.7)*0.618);   // the dither pattern moves every frame: no static grid
-  const float zn = 0.30, zf = 10.0; float lr = log(zf/zn), N = uSteps;
-  float zk = 0.55*(1.0 + 0.9*uKick + 0.8*uBuild);                           // funnel sharpness: kicks and build-ups tighten it
-  float Rb = 1.0 + 0.22*uKick - 0.30*uBuild + 0.55*uDrop;                   // wall radius: pressure pushes out, tension pulls in, a drop blows it open
-  float rot = uSw*0.5;
+  vec3 tintN = mix(uVCol2, sw*1.4 + 0.02, 0.5), tintF = mix(uVCol, vec3(1.0), 0.35);
+  float jit = 0.5 + (fract(fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453) + fract(uTime*3.7)*0.618) - 0.5)*0.30;
+  const float zn = 0.30, zf = 11.0; float lr = log(zf/zn), N = uSteps;
+  const float kk = 0.62;                                                   // lateral extent per unit of depth: the perspective
+  vec2 ld = normalize(vec2(-0.62, 0.78) + 0.25*vec2(cos(uLa), sin(uLa)));
   float T = 1.0; vec3 E = vec3(0.0);
   for (int i = 0; i < 28; i++){
     if (float(i) >= N) break;
-    float z = zn*exp(lr*(float(i) + jit)/N), dz = z*(lr/N);                 // depth steps grow with distance
-    vec2 xy = uPar + q*z*0.5;                                                    // ray origin offset = parallax: near and far layers shift differently
-    float s = length(xy); vec2 u = xy/max(s, 1e-4);
-    float R = Rb*(0.22 + 1.10/(1.0 + zk*z));                                // outer radius of a funnel narrowing into the distance
-    float th = uSw*0.085 + z*(0.45 + 0.8*uBuild + 0.6*uDrop + 0.25*sin(uTime*0.13))*0.8 + uTw*z*0.05;   // the whole volume turns with the beat; depth adds a twist that tightens under tension (bounded: never winds up)
+    float z = zn*exp(lr*(float(i) + jit)/N), dz = z*(lr/N);
+    vec2 rel = uCamO + p*kk*z - bendAxis(z);                              // ray position relative to the tunnel axis: the camera is INSIDE the tube
+    float s = length(rel); vec2 u = rel/max(s, 1e-4);
+    float th = uRot + z*(0.05 + 0.10*uBuild + 0.08*uDrop);                // bounded twist with depth
     float c = cos(th), sn = sin(th);
-    vec3 P = vec3(vec2(c*u.x - sn*u.y, sn*u.x + c*u.y)*(1.1 + 0.55*s), z*0.85 - uZ);   // the pattern slides toward the centre as uZ grows
+    vec2 ur = vec2(c*u.x - sn*u.y, sn*u.x + c*u.y);
+    vec3 P = vec3(ur*(2.4 + 1.6*s), z*0.9 + uZ);                           // + uZ: the walls stream past the camera
     float n1 = n3(P);
-    float n2 = n3(P*vec3(2.1, 2.1, 1.2) + vec3(n1*2.0, -n1*1.5, 5.3));    // one domain-warp step: turbulent, folded structure
+    float n2 = n3(P*vec3(2.1, 2.1, 1.3) + vec3(n1*1.3, -n1*1.0, 5.3 + uDrift));
     float nf = n1*0.62 + n2*0.38;
-    if (uDetail > 0.5) nf += (n3(P*vec3(4.3, 4.3, 2.0) + vec3(n2*1.7, n1*1.3, 9.1)) - 0.5)*0.30;   // a third, finer octave erodes the edges: billowing detail
-    float Rn = R*(1.0 + uTurb*(nf - 0.5)*0.9);
-    float W = 0.45*Rn;
-    float body = (1.0 - smoothstep(0.55*Rn, 1.0*Rn, s)) * smoothstep(0.08*Rn, 0.45*Rn, s);   // a thick cloud mass around a clear eye
-    float sh = body;
-    float d = body*(0.03 + 1.5*smoothstep(0.42, 0.70, nf))*uDens;                           // noise erodes it into turbulent wisps
-    d *= 1.0 + 1.5*uShk.y*exp(-pow((z - (0.3 + 5.0*uShk.x))/1.1, 2.0));        // a drop's shock front crosses the depth of the volume: expanding volumetric pressure
-    float zw = 0.35 + 2.8*uWave.x;                                           // a kick's pressure front travels INTO the depth of the structure
-    d *= 1.0 + 1.1*uWave.y*exp(-pow((z - zw)/0.9, 2.0));
-    float al = 1.0 - exp(-d*min(dz, 0.45)*1.5);
-    float depthL = smoothstep(0.4, 6.5, z);
-    float inner = smoothstep(-0.5, 0.8, (Rn - s)/W);
-    vec3 lc = mix(tintN*0.22, tintF*1.5, depthL) * (0.30 + 1.4*inner + 0.9*nf*nf);   // near = dark and occluding, deep = lit by the core
-    if (uShadow > 0.5 && d > 0.03){                                          // light-march (one tap): how much cloud lies between this point and the core light -> Beer-Lambert self-shadowing
-      vec3 Ps = vec3(P.xy*0.62, P.z + 0.9*0.85);
-      float ds = smoothstep(0.42, 0.70, n3(Ps)) * (1.0 - smoothstep(0.55*Rn, Rn, s*0.6));
-      lc *= mix(0.30, 1.0, exp(-ds*2.4*uDens)) * (1.0 + 1.3*exp(-rr*2.2)*depthL);   // shadowed cores, forward-scattered glow toward the light
-    }
+    if (uDetail > 0.5) nf += (n3(P*vec3(4.3, 4.3, 2.2) + vec3(n2*1.7, n1*1.3, 9.1)) - 0.5)*0.30;
+    float disp = frontK(z, uF0) + frontK(z, uF1) + frontK(z, uF2) + frontK(z, uDF);
+    float Rin = uR0*(1.0 + uTurb*(nf - 0.5)*0.9) + 0.55*disp;              // irregular inner wall, pushed outward by the fronts
+    float body = smoothstep(Rin, Rin + 0.55, s) * (1.0 - smoothstep(4.6, 7.6, s));
+    float d = body*(0.03 + 0.62*smoothstep(0.28, 0.80, nf))*uDens;
+    d *= 1.0 + 0.9*clamp(disp, 0.0, 1.5);                                   // compressed cloud under a front is denser
+    float toL = zf - z;
+    float Il = 0.25 + 1.35*exp(-toL/5.5);                                   // the light sits at the far end: nearer it, brighter
+    float lam = 0.5 + 0.5*s/sqrt(s*s + toL*toL);                             // wall faces the light more as it approaches it
+    float rim = exp(-pow((s - Rin - 0.12)/0.30, 2.0));                       // silver lining on the inner edge
+    float depthL = smoothstep(0.5, 7.0, z);
+    float sideL = 0.55 + 0.70*dot(-u, ld);                                   // directional light from one side: left and right walls separate
+    float dsT = 0.5;
+    if (uShadow > 0.5 && d > 0.03) dsT = smoothstep(0.36, 0.70, n3(vec3(ur*(2.4 + 1.6*s*0.8), P.z + 0.7)));
+    float sd = exp(-max(s - Rin, 0.0)*(0.9 + 1.4*dsT)*uDens);              // light has to cross the cloud between the wall and the glow
+    vec3 lc = mix(tintN*0.20, tintF*1.45, depthL)*(0.08 + 1.5*lam*Il*sideL*(0.20 + 0.80*sd) + 0.70*rim*Il + 0.20*nf*nf);
+    float hz = (1.0 - smoothstep(Rin, Rin + 0.55, s))*dz*0.018*uDens*Il;    // luminous mist filling the open axis
+    E += T*hz*tintF; T *= 1.0 - 0.25*hz;
+    float al = 1.0 - exp(-d*min(dz, 0.5)*1.6);
+    lc *= 1.0 + uFG*clamp(disp, 0.0, 1.6);                                  // the cloud lights up where the pressure front compresses it: the impact has a place, not just a level
     E += T*al*lc; T *= 1.0 - al;
     if (T < 0.02) break;
   }
-  E += T * exp(-rr*rr*9.0) * mix(uVCol, vec3(1.0), 0.3) * (0.06 + 0.15*uBuild + 0.30*uDrop + 0.08*uKick);   // the gravitational centre
-  float eg = 0.42 + 0.70*uKick + 0.45*uDrop + 0.25*uBuild;                 // quiet: dim and slow; the light follows the music, so kicks and drops stand out MORE, not less
-  o = vec4(min(E*eg, vec3(1.6))*m, (1.0 - T)*m*(0.70 + 0.2*uKick));
+  vec2 pf = (bendAxis(zf) - uCamO)/(kk*zf), gp = p - pf;                    // the far end of the tunnel: the luminous centre illuminates it
+  float g2 = dot(gp, gp);
+  vec3 Eg = T*mix(uVCol, vec3(1.0), 0.3)*(exp(-g2*9.0)*0.75 + exp(-g2*2.2)*0.16);
+  float egW = 0.21 + uKW*uKick + 0.40*uDrop + 0.16*uBuild;                 // the walls: a steady level, the music moves them through the fronts
+  float egG = 0.30 + uKG*uKick + 0.85*uDrop + 0.30*uBuild;                 // the luminous centre carries the beat and the drop
+  o = vec4(min(E*egW + Eg*egG, vec3(1.6)), (1.0 - T)*0.9);
 }`;
 
 const FX_COMMON = `
-uniform float uTan, uAspect, uArtAspect, uTime, uKick, uHigh, uGain, uVR, uSwPh, uWvX, uWvY, uShX, uShY, uFade;
+uniform float uTan, uAspect, uArtAspect, uTime, uKick, uHigh, uGain, uVR, uSwPh, uWvX, uWvY, uShX, uShY, uFade, uFl, uWx; uniform vec2 uVPs;
 uniform vec3 uCamPos, uWind; uniform vec2 uShake, uRes, uVCs; uniform vec4 uCamV; uniform sampler2D uProt;
 float h11(float n){ return fract(sin(n*12.9898 + 4.1414)*43758.5453); }
 vec2 projectP(vec3 p, out float zc){ vec3 v = p - uCamPos; zc = max(v.z, 0.5); vec2 sp = v.xy/(zc*uTan); sp.x /= uAspect; return sp + uShake; }
+float axisClear(vec2 sp){ return mix(0.12, 1.0, smoothstep(0.26, 0.62, length((sp - uVPs)*vec2(uAspect, 1.0)))); }
 float protMask(vec2 sp){
   vec2 uc = (sp - uShake)*0.5 + 0.5; float sa = uRes.x/uRes.y; vec2 au = uc;
   if (uArtAspect > sa) au.x = (au.x - 0.5)*sa/uArtAspect + 0.5; else au.y = (au.y - 0.5)*uArtAspect/sa + 0.5;
@@ -1723,7 +1751,7 @@ void main(){
   float z0 = mix(3.0, 14.0, pow(s.z, 1.3));
   float Wd = z0*uTan*uAspect*1.15, Hd = z0*uTan*1.15;
   vec2 vel = vec2(uWind.x*0.30 + (s4 - 0.5)*0.5, uWind.y*0.12 + 0.10*sin(s5*40.0));
-  vec3 p = vec3(mod(s.x*2.0*Wd + vel.x*uTime, 2.0*Wd) - Wd, mod(s.y*2.0*Hd + vel.y*uTime, 2.0*Hd) - Hd, z0 + 0.5*sin(uTime*(0.15 + 0.2*s4) + s5*30.0));
+  vec3 p = vec3(mod(s.x*2.0*Wd + vel.x*uFl, 2.0*Wd) - Wd, mod(s.y*2.0*Hd + vel.y*uFl, 2.0*Hd) - Hd, z0 + 0.5*sin(uFl*(0.15 + 0.2*s4) + s5*30.0));
   float zc; vec2 sp = projectP(p, zc);
   // music field: the points are advected by the vortex - circulation around its centre (stronger near it), pushed outward by every kick
   vec2 vcs = uVCs*2.0 - 1.0; vec2 dd = (sp - vcs); vec2 dA = dd*vec2(uAspect, 1.0); float rv = length(dA)/uVR;
@@ -1741,7 +1769,7 @@ void main(){
   float ring = exp(-pow((rv - uWvX)/0.16, 2.0))*uWvY;                      // a kick's pressure ring makes the points near it shine
   float shk = exp(-pow((rv*uVR*0.9 - uShX)/0.07, 2.0))*uShY;               // a drop's shock front: cascade
   float a = (0.18 + 0.55*tw)*(0.7 + 0.5*uHigh) + 0.9*ring + 1.1*shk;
-  a *= protMask(sp) * (1.0 - smoothstep(9.0, 15.0, zc)*0.5) * live;
+  a *= protMask(sp) * axisClear(sp) * (1.0 - smoothstep(9.0, 15.0, zc)*0.5) * live;
   vA = min(a, 0.85)*uGain;
   vC = mix(vec3(1.0, 0.96, 0.88), vec3(0.78, 0.90, 1.0), s5);
 }`;
@@ -1768,7 +1796,7 @@ void main(){
   if (uMode == 3){                                                          // WATER: ripples spreading on a surface along the lower frame
     float yy = mix(0.03, 0.26, pow(s.y, 1.2)); float depthK = 1.0 - yy/0.26;
     float rate = 0.22 + 0.30*s4;
-    float u = fract(uTime*rate*(1.0 + 0.7*uKick) + s.z*7.0);
+    float u = fract(uWx*rate*(1.0 + 0.7*uKick) + s.z*7.0);
     float maxR = (0.012 + 0.05*depthK)*res.y*(0.8 + 0.6*s4)*(1.0 + 0.5*uHigh);
     float r = u*maxR + 2.0;
     vec2 cpx = (vec2(s.x, yy)*2.0 - 1.0)*0.5*res;
@@ -1783,9 +1811,9 @@ void main(){
     if (uMode == 1){                                                        // RAIN: velocity-stretched streaks, slanted by the wind
       float fall = 7.0 + 5.0*s4; vel = vec3(uWind.x*2.0, -fall, 0.0);
     } else {                                                                // SNOW: slow flakes that flutter
-      float fall = 0.55 + 0.75*s4; vel = vec3(uWind.x*0.9 + 0.35*sin(uTime*0.6 + s.y*25.0), -fall, 0.0);
+      float fall = 0.55 + 0.75*s4; vel = vec3(uWind.x*0.9 + 0.35*sin(uWx*0.6 + s.y*25.0), -fall, 0.0);
     }
-    p = vec3(mod(s.x*2.0*Wd + vel.x*uTime, 2.0*Wd) - Wd, mod(s.y*2.0*Hd + vel.y*uTime, 2.0*Hd) - Hd, z0);
+    p = vec3(mod(s.x*2.0*Wd + vel.x*uWx, 2.0*Wd) - Wd, mod(s.y*2.0*Hd + vel.y*uWx, 2.0*Hd) - Hd, z0);
     float zc; vec2 sp1 = projectP(p, zc); vec2 sp2 = projectP(p + vel*(uMode == 1 ? 0.045 : 0.0), zc);
     // the flow of the vortex bends the weather near it (swirl) and kicks push it outward
     vec2 vcs = uVCs*2.0 - 1.0; vec2 dd = sp1 - vcs; float rv = length(dd*vec2(uAspect, 1.0))/uVR; float w = exp(-rv*0.8);
@@ -1802,7 +1830,7 @@ void main(){
       float sz = clamp(uPS*(0.8 + 1.6*s4)*pow(5.0/zc, 0.9), 1.5, 8.0);
       ctr = P1; hs = vec2(sz); al = (0.30 + 0.35*s4)*(1.0 - 0.4*smoothstep(8.0, 14.0, zc))*(1.0 + 0.4*uHigh);
     }
-    al *= vis*pm;
+    al *= vis*pm*axisClear(sp1);
   }
   float c = cos(ang), sn = sin(ang);
   vec2 lp = corner*hs; vec2 rp = vec2(c*lp.x + sn*lp.y, -sn*lp.x + c*lp.y);   // rotate so the quad's +y points along the streak
@@ -1846,27 +1874,75 @@ function volAlloc(gl, w, h){
   if (!ok){ volFree(gl); return false; }
   VOL.w = w; VOL.h = h; return true;
 }
+/* ---- 1.2.0-dev3: shared music state (read-only audio features -> calm gain -> ONE flow that every layer follows) ---- */
+const VIEW = { mode: (/[?&]view=(tunnel|combined|legacy)\b/.exec(location.search) || [])[1] || 'tunnel' };
+const TN = { accE:0, bT:0, act:0, sus:0, tr:0, orb:0, inf:0, fl:0, wx:0, sw:0, lastSw:0, flowSp:0 };
+function tnCue(){ if (!A || !A.el) return 0; const t = A.el.currentTime; for (const d of D.drops) if (d.t > t) return d.acc > 0 ? clamp(1 - (d.t - t)/d.acc, 0, 1) : 0; return 0; }
+function tnStep(now, dt){
+  const en = F.energy || 0, aft = D.aft || 0;
+  // build-up pressure: a CUED drop always counts; the auto-detected 'break' only counts while the music is actually rising (a quiet break is not a build-up)
+  const gate = smoothstep01((en - 0.30)/0.30), cueS = smoothstep01(tnCue()), bAuto = (D.build || 0)*gate;
+  TN.accE = Math.max(cueS, 0.9*bAuto);
+  TN.bT = clamp(Math.max(2.5*cueS, 1.1*bAuto), 0, 1);
+  const bld = Math.max(TN.accE, VOL.build || 0);
+  // calm gain: 0 = quiet passage (almost motionless), 1 = full energy. Rises quickly with the music, falls slowly.
+  const act0 = Math.max(smoothstep01((en - 0.22)/0.38), 0.7*bld, 0.9*Math.min(aft*1.2, 1));
+  TN.act += (act0 - TN.act)*(1 - Math.exp(-dt/(act0 > TN.act ? 0.6 : 1.6)));
+  TN.sus += ((F.sus || 0) - TN.sus)*(1 - Math.exp(-dt/0.5));
+  const a2 = TN.act*TN.act, su = TN.sus;
+  // impulses (physical, short): kicks, accents, the drop aftermath, build-up pressure
+  const surge = 1.1*(F.kPulse || 0)*(F.kStr || 0)*(0.4 + 0.6*(F.bassN || 0)) + 2.5*(CINE.accA || 0) + 2.0*aft*(D.inten || 1) + 1.2*TN.accE;
+  TN.flowSp = 0.02 + 0.55*a2 + 0.10*su + surge;
+  TN.tr  += TN.flowSp*dt;                                                   // rocks / dust travel phase (integral: continuous)
+  TN.orb += (0.004 + 0.06*TN.act + 0.05*su + 0.20*TN.accE + 0.20*aft)*dt;
+  TN.inf += (0.006 + 0.05*TN.act + 0.04*su + 0.30*TN.accE)*dt;
+  TN.fl  += (0.008 + 0.35*a2 + 0.08*su + 0.5*surge)*dt;                    // flow clock for drift terms inside the particle shaders
+  TN.wx  += (0.10 + 0.90*TN.act + 0.30*su)*dt;                              // weather clock: slow drizzle when quiet, full fall at full energy
+  const dv = CINE.vSw - TN.lastSw; TN.lastSw = CINE.vSw;                    // keep the beat surges of the swirl, drop its constant floor
+  const surgeSw = CINE.on ? clamp(dv - dt*(0.6*D.sp.sw + 0.3), 0, 0.35) : 0;
+  TN.sw += dt*(0.02 + 0.5*a2 + 0.2*su) + surgeSw;
+}
+function tnLine(){ return 'music: calm ' + TN.act.toFixed(2) + ' · sustained ' + TN.sus.toFixed(2) + ' · flux ' + (F.flux || 0).toFixed(2) + ' · centroid ' + (F.cent || 0).toFixed(2) + ' · flow ' + TN.flowSp.toFixed(2) + ' · view ' + VIEW.mode; }
+
+/* ---- VOLUMETRIC TUNNEL: low-res target, state driven by the music, composited inside FS_CINE ---- */
 function volStep(now, W, H){
   VOL.used = false;
   const gl = G.gl, rows = VOL_H[tier] || 0;
-  if (!VOL.on || !LAY.vol || !VOL.ok || !rows || !(LAY.vortex && LAY.env) || !(CINE.vort > 0.02)) return;
+  if (!VOL.on || VIEW.mode === 'legacy' || !LAY.vol || !VOL.ok || !rows || !(LAY.vortex && LAY.env) || !(CINE.vort > 0.02)) return;
   const w = Math.max(16, Math.round(rows*W/H));
   if (w !== VOL.w || rows !== VOL.h){
-    if (!volAlloc(gl, w, rows)){ VOL.ok = false; VOL.why = 'no renderable RGBA8 target'; log('Volumetric vortex disabled: ' + VOL.why); return; }
-    VOL.lastT = 0; log('Volumetric vortex ' + w + 'x' + rows + ' · ' + VOL_STEPS[tier] + ' steps');
+    if (!volAlloc(gl, w, rows)){ VOL.ok = false; VOL.why = 'no renderable RGBA8 target'; log('Volumetric tunnel disabled: ' + VOL.why); return; }
+    VOL.lastT = 0; log('Volumetric tunnel ' + w + 'x' + rows + ' · ' + VOL_STEPS[tier] + ' steps');
   }
   const dt = VOL.lastT ? clamp((now - VOL.lastT)/1000, 0.001, 0.1) : 1/30; VOL.lastT = now;
-  // ---- the music moves the SPACE: kicks throw the structure inward in depth, build-ups tighten and accelerate it, drops blow it open
-  const kp = CINE.kickP || 0, dk = kp - VOL.lastKp; VOL.lastKp = kp;
+  const kp0 = CINE.kickP || 0, dk = kp0 - VOL.lastKp; VOL.lastKp = kp0;
+  // flash governor: no more than 3 beat impacts per second reach full brightness (WCAG 2.3.1); a 4th within the second is damped
+  VOL.kt = VOL.kt.filter(x => VOL.t - x < 1.0);
+  if (dk > 0.05 && VOL.t - VOL.lastFr > 0.10) VOL.kt.push(VOL.t);
+  const limT = VOL.kt.length >= 3 ? 0.45 : 1.0; VOL.kl += (limT - VOL.kl)*(1 - Math.exp(-dt/(limT < VOL.kl ? 0.05 : 0.5)));
+  const kp = kp0*VOL.kl;
   if (dk > 0.02) VOL.imp += dk*1.6;
   VOL.imp *= Math.exp(-dt/0.30);
-  const acc = D.acc || 0, bT = D.phase === 'BUILD-UP' ? 1 : clamp(acc*2.5, 0, 1);
-  VOL.build += (bT - VOL.build)*(1 - Math.exp(-dt/1.2));
+  VOL.build += (TN.bT - VOL.build)*(1 - Math.exp(-dt/1.2));
   const dd = D.dropDt; let drop = 0;
   if (dd >= 0 && dd < 9) drop = Math.min(dd/0.14, 1)*Math.exp(-Math.max(dd - 0.14, 0)/1.9);
   VOL.drop = drop;
-  const speed = 0.20 + 0.55*VOL.build + 1.5*VOL.imp + 3.0*drop + 0.25*(CINE.accA || 0);   // quiet music: a slow, continuous inward drift
-  VOL.z += speed*dt; VOL.t += dt;
+  const act = TN.act, su = TN.sus, bld = VOL.build, imp = Math.min(VOL.imp, 1.5);
+  // ---- a strong bass hit launches a pressure front that travels DOWN the tunnel and pushes the walls outward as it passes
+  if (dk > 0.05 && VOL.t - VOL.lastFr > 0.10){
+    VOL.lastFr = VOL.t;
+    VOL.fr.push({ t: VOL.t, a: clamp((0.45 + 0.9*kp)*(0.6 + 0.7*(F.bassN || 0)) + 0.5*(CINE.accA || 0), 0.2, 1.3) });
+    if (VOL.fr.length > 3) VOL.fr.shift();
+  }
+  const fv = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  VOL.fr.forEach((f, i) => { const age = VOL.t - f.t; if (age < 1.5){ fv[i*4] = 0.2 + age*13; fv[i*4 + 1] = f.a*Math.exp(-age/0.85); fv[i*4 + 2] = 1.0 + 0.8*age; } });
+  let df = [0, 0, 1, 0];
+  if (dd >= 0 && dd < 5){ df = [0.2 + dd*9, 1.6*Math.exp(-dd/1.5)*Math.min(D.inten || 1, 1.2)*Math.min(dd/0.05, 1), 2.0 + 1.2*dd, 0]; }
+  // ---- continuous phases: speeds are smoothed targets of the music, positions are their integral (no jumps when a speed changes)
+  const flow = 0.012 + 0.10*su + 0.20*act*act + 0.60*bld + 1.6*imp + 3.0*drop + 0.25*(CINE.accA || 0);
+  VOL.z += flow*dt; VOL.t += dt;
+  VOL.rot += (0.004 + 0.05*su + 0.04*act + 0.12*bld + 0.25*drop)*dt;
+  VOL.drift += (0.01 + 0.10*su + 0.04*act + 0.10*bld)*dt;
   const P = VOL.p, u = P.u, vp = SCN.vpal || { main:[0.84, 0.89, 0.97], second:[0.95, 0.97, 1] };
   if (VOL.tq && !VOL.q){ VOL.q = gl.createQuery(); gl.beginQuery(VOL.tq.TIME_ELAPSED_EXT, VOL.q); VOL.qOpen = true; }
   gl.bindFramebuffer(gl.FRAMEBUFFER, VOL.fbo); gl.viewport(0, 0, w, rows);
@@ -1877,14 +1953,20 @@ function volStep(now, W, H){
   const cam = LAY.camera;
   gl.uniform2f(u.uRes, w, rows); gl.uniform1f(u.uArtAspect, G.artAspect);
   gl.uniform4f(u.uCamV, cam ? CINE.vcx : 0.5, cam ? CINE.vcy : 0.5, cam ? CINE.z : 1.02, 0);
-  gl.uniform3f(u.uVC, CINE.vc[0], CINE.vc[1], CINE.vc[2]*(1 + 0.35*CINE.accA));
+  gl.uniform2f(u.uVP, CINE.vs[0], 1 - CINE.vs[1]);
   gl.uniform3f(u.uVCol, vp.main[0], vp.main[1], vp.main[2]); gl.uniform3f(u.uVCol2, vp.second[0], vp.second[1], vp.second[2]);
-  gl.uniform1f(u.uTime, VOL.t); gl.uniform1f(u.uZ, VOL.z); gl.uniform1f(u.uSw, CINE.vSw); gl.uniform1f(u.uTw, CINE.vTw);
-  gl.uniform1f(u.uKick, kp); gl.uniform1f(u.uBuild, VOL.build); gl.uniform1f(u.uDrop, drop);
-  gl.uniform1f(u.uTurb, 0.30 + 0.30*VOL.build + 0.35*drop + 0.25*kp);
-  gl.uniform1f(u.uDens, 0.85 + 0.5*VOL.build + 0.35*drop);
-  gl.uniform1f(u.uSteps, VOL_STEPS[tier]); gl.uniform1f(u.uShadow, tier >= 2 ? 1 : 0); gl.uniform1f(u.uDetail, tier >= 3 ? 1 : 0); gl.uniform2f(u.uShk, CINE.shk[0], CINE.shk[1]); gl.uniform2f(u.uWave, CINE.wave[0], CINE.wave[1]);
-  gl.uniform2f(u.uPar, (CINE.vcx - 0.5)*1.4 + 0.14*Math.sin(VOL.t*0.13) + 0.10*kp*Math.sin(VOL.t*3.1), -(CINE.vcy - 0.5)*0.9 + 0.09*Math.cos(VOL.t*0.11));
+  gl.uniform1f(u.uTime, VOL.t); gl.uniform1f(u.uZ, VOL.z); gl.uniform1f(u.uRot, VOL.rot); gl.uniform1f(u.uDrift, VOL.drift);
+  gl.uniform1f(u.uKick, kp); gl.uniform1f(u.uBuild, bld); gl.uniform1f(u.uDrop, drop);
+  gl.uniform1f(u.uTurb, 0.22 + 0.22*bld + 0.30*drop + 0.12*su);
+  gl.uniform1f(u.uDens, 0.85 + 0.45*bld + 0.30*drop);
+  gl.uniform1f(u.uR0, 1.0 + 0.035*Math.sin(VOL.t*0.35) - 0.28*bld + 0.08*su + 0.45*drop);   // breathing; tension tightens; a drop blows it open
+  gl.uniform1f(u.uFov, 1.0 - 0.045*imp - 0.10*drop);                                         // short camera push on every impact
+  gl.uniform1f(u.uBend, 0.12 + 0.18*su + 0.12*bld); gl.uniform1f(u.uLa, VOL.rot*0.3);
+  const am = 0.4 + 0.6*act, ks = (F.kicks % 2) ? 1 : -1;
+  gl.uniform2f(u.uCamO, 0.09*am*Math.sin(VOL.t*0.11) + 0.02*imp*ks, 0.07*am*Math.cos(VOL.t*0.09) - 0.03*imp);
+  gl.uniform1f(u.uKG, VOL.kg); gl.uniform1f(u.uKW, VOL.kw); gl.uniform1f(u.uFG, VOL.fg);
+  gl.uniform1f(u.uSteps, VOL_STEPS[tier]); gl.uniform1f(u.uShadow, tier >= 2 ? 1 : 0); gl.uniform1f(u.uDetail, tier >= 3 ? 1 : 0);
+  gl.uniform4f(u.uF0, fv[0], fv[1], fv[2], 0); gl.uniform4f(u.uF1, fv[4], fv[5], fv[6], 0); gl.uniform4f(u.uF2, fv[8], fv[9], fv[10], 0); gl.uniform4f(u.uDF, df[0], df[1], df[2], 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
   gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
   if (VOL.qOpen){ gl.endQuery(VOL.tq.TIME_ELAPSED_EXT); VOL.qOpen = false; }
@@ -1899,7 +1981,7 @@ function volStep(now, W, H){
   VOL.used = true; VOL.steps++;
 }
 function volLine(){
-  return 'vortex3D ' + (!VOL.on ? 'OFF (?vol=0)' : !VOL.ok ? 'UNAVAILABLE ' + VOL.why : !LAY.vol ? 'off (switch)' : !VOL_H[tier] ? 'off on LOW' : VOL.w + 'x' + VOL.h + ' · ' + VOL_STEPS[tier] + ' steps · z ' + VOL.z.toFixed(1) +
+  return 'tunnel3D ' + (!VOL.on ? 'OFF (?vol=0)' : !VOL.ok ? 'UNAVAILABLE ' + VOL.why : !LAY.vol ? 'off (switch)' : !VOL_H[tier] ? 'off on LOW' : VOL.w + 'x' + VOL.h + ' · ' + VOL_STEPS[tier] + ' steps · z ' + VOL.z.toFixed(1) +
     (VOL.tq ? ' · gpu ' + (VOL.gpuMs < 0 ? '-' : VOL.gpuMs.toFixed(2) + ' ms') : ' · gpu timer n/a'));
 }
 
@@ -1940,7 +2022,7 @@ function fxDraw(gl, W, H, now, t, cam, shk, tn, asp){
   const setCommon = (u) => {
     gl.uniform1f(u.uTan, tn); gl.uniform1f(u.uAspect, asp); gl.uniform1f(u.uArtAspect, G.artAspect); gl.uniform1f(u.uTime, t);
     gl.uniform1f(u.uKick, kp); gl.uniform1f(u.uHigh, clamp(high, 0, 1)); gl.uniform1f(u.uVR, Math.max(0.05, CINE.vs[2]));
-    gl.uniform1f(u.uSwPh, CINE.vSw); gl.uniform1f(u.uWvX, CINE.wave[0]); gl.uniform1f(u.uWvY, vo_() ? CINE.wave[1] : 0);
+    gl.uniform1f(u.uSwPh, TN.sw); gl.uniform1f(u.uFl, TN.fl); gl.uniform1f(u.uWx, TN.wx); gl.uniform2f(u.uVPs, CINE.vs[0]*2 - 1, (1 - CINE.vs[1])*2 - 1); gl.uniform1f(u.uWvX, CINE.wave[0]); gl.uniform1f(u.uWvY, vo_() ? CINE.wave[1] : 0);
     gl.uniform1f(u.uShX, CINE.shk[0]); gl.uniform1f(u.uShY, vo_() ? CINE.shk[1] : 0);
     gl.uniform3f(u.uCamPos, cam[0], cam[1], cam[2]); gl.uniform3f(u.uWind, wind[0]/wl, wind[1]/wl, wind[2]/wl); gl.uniform2f(u.uShake, shk[0], shk[1]);
     gl.uniform2f(u.uRes, W, H); gl.uniform2f(u.uVCs, CINE.vs[0], 1 - CINE.vs[1]); gl.uniform4f(u.uCamV, cv_ ? CINE.vcx : 0.5, cv_ ? CINE.vcy : 0.5, cv_ ? CINE.z : 1.02, 0);
@@ -1972,6 +2054,7 @@ function fxLine(){
 }
 
 function smoothstep01(x){ x = x < 0 ? 0 : x > 1 ? 1 : x; return x*x*(3 - 2*x); }
+{ const b = $('tView'); if (b){ b.textContent = 'View: ' + VIEW.mode; b.onclick = e => { e.stopPropagation(); const L = ['tunnel', 'combined', 'legacy']; VIEW.mode = L[(L.indexOf(VIEW.mode) + 1) % 3]; b.textContent = 'View: ' + VIEW.mode; log('view: ' + VIEW.mode); }; } }
 { const b = $('tWx'); if (b) b.onclick = e => { e.stopPropagation(); const L = ['auto', 'rain', 'snow', 'water', 'off']; FX.force = L[(L.indexOf(FX.force === 'off' ? 'off' : FX.force) + 1) % L.length];
   FX.wxOn = FX.force !== 'off'; b.textContent = 'Wx: ' + FX.force; log('weather: ' + FX.force); }; }
 /* ---- capability diagnostic: what THIS device reports (GPU / WebGL2 / WebGPU). Facts only; nothing is assumed about a device. ---- */
@@ -2044,7 +2127,7 @@ function capText(R){
     const one = (n, a) => !a ? n + ': -' : !a.adapter ? n + ': no adapter' + (a.error ? ' (' + a.error + ')' : '') : n + ': adapter yes' + (a.fallbackAdapter ? ' (software fallback)' : '') + (a.info ? ' · ' + [a.info.vendor, a.info.architecture, a.info.device, a.info.description].filter(Boolean).join(' / ') : '') + ' · features ' + a.features.length + ' · tex2D ' + (a.limits.maxTextureDimension2D || '?');
     ln.push('WebGPU present · ' + one('core', g.core) + ' · ' + one('compatibility', g.compatibility));
   }
-  ln.push('Afterglow now: ' + agLine()); ln.push('Vortex 3D now: ' + volLine()); ln.push('Sparkles/weather now: ' + fxLine());
+  ln.push('Afterglow now: ' + agLine()); ln.push('Vortex 3D now: ' + volLine()); ln.push('Music state now: ' + tnLine()); ln.push('Sparkles/weather now: ' + fxLine());
   return ln.join('\n');
 }
 $('bCaps').onclick = async () => { const o = $('capOut'); o.textContent = 'probing…'; try { const R = await capReport(); AGS.diag = R; o.textContent = capText(R); log('capability report: ' + (R.webgl2 && R.webgl2.available ? 'WebGL2 ok' : 'no WebGL2') + ' · WebGPU ' + (R.webgpu.present ? 'present' : 'absent')); } catch(e){ o.textContent = 'report failed: ' + e.message; } };
@@ -2692,7 +2775,7 @@ function frame(now){
   if (dtms > st.worst && st.frames > 30) st.worst = dtms;
   if (dtms > 50){ st.late++; jankWin++; }
   const dt = Math.min(dtms, 100) / 1000;
-  try { analyse(now, dt); direct(now, dt); musicEvents(now, dt); if (CINE.on) cineUpdate(now, dt); soulUpdate(now, dt); pushRing(); playerTick(now); }
+  try { analyse(now, dt); direct(now, dt); musicEvents(now, dt); if (CINE.on) cineUpdate(now, dt); soulUpdate(now, dt); tnStep(now, dt); pushRing(); playerTick(now); }
   catch(e){ st.glErrors++; log('director error: ' + e.message); }
   if (glOK && !glFatal){
     try {
@@ -2790,7 +2873,7 @@ function hud(){
     ' · played ' + st.songs + ' · skipped ' + st.skips + ' · next ' + (PL.next ? PL.next.song.title : (PL.preparing ? 'preparing' : '-')) + '\n' +
     'scene ' + SCN.name + (CINE.on ? ' · CINEMATIC · ' + CINE.part + ' · cam z ' + CINE.z.toFixed(3) + (SCN.textBox ? ' · title detected' : '') + ' · vortex ' + (SCN.vpal ? SCN.vpal.kind : '-') : ' · classic') + ' · sigil ' + (SOUL.on ? SOUL.drawn + ' p · cpu ' + SOUL.costMs.toFixed(2) + ' ms · session: ' + SOUL.kicks + ' beats / ' + SOUL.accents + ' accents / ' + SOUL.drops + ' drops' : 'OFF') + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
     'render ' + st.fps + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · tier ' + (qMode === 'auto' ? 'AUTO ' : '') + T.name + ' · canvas ' + cv.width + 'x' + cv.height + '\n' +
-    agLine() + '\n' + volLine() + '\n' + fxLine() + '\n' +
+    agLine() + '\n' + volLine() + '\n' + tnLine() + '\n' + fxLine() + '\n' +
     'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · errors ' + st.glErrors + ' · res ' + JSON.stringify(resCounts()) + '\n' +
     'director ' + D.phase + ' · light ' + D.light.toFixed(2) + ' · drops auto ' + D.autoN + ' / manual ' + D.manN + ' · intensity ' + D.inten.toFixed(2) + '\n' +
     'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + (F.locked ? ' · beat clock LOCKED' : ' · beat clock free') + ' · accents (session) ' + EV.n + ' (score ' + (EV.scLast || 0).toFixed(1) + '/' + (EV.thrLast || 0).toFixed(1) + ')' + ' · raw out latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) + '/' + ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms' + ' · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · out latency ' + (F.lat || 0).toFixed(0) + ' ms · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
@@ -3087,7 +3170,7 @@ async function sysInfo(){
   const j = journalRead(); if (j) offerResume(j);
   window.DS = { LIB, Q, PL, D, F, st, RES, resCounts, begin, stopShow, skip, setPause, importFiles, loadLibrary, refreshUI, dbAll, dbPut, dbDel, fsRemove,
     journalRead, benchmark, get running(){ return running; }, get A(){ return A; }, get G(){ return G; }, get glOK(){ return glOK; }, get BENCH_RESULT(){ return BENCH_RESULT; },
-    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, SOUL, EV, sigilPoints, sigilColours, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog, AGS, VOL, FX, capReport, hooks:{ render, cineBg, agStep, volStep, fxDraw, cineUpdate, sizeCanvas, get tier(){ return tier; }, set tier(v){ tier = v; }, TIERS } };
+    get lastReport(){ return lastReport; }, CINE, VIS, PRB, camRange, CROP_X, CROP_Y, LAY, LOOPS, computeStopTs, stopDue, playNow, get PAUSED(){ return PAUSED; }, get LIFE(){ return LIFE; }, get SESSION(){ return SESSION; }, SCN, SOUL, EV, sigilPoints, sigilColours, probeOn:() => probeOn, setProbe:v => { probeOn = v; }, fullLog, AGS, VOL, FX, TN, VIEW, capReport, hooks:{ render, cineBg, agStep, volStep, fxDraw, tnStep, cineUpdate, sizeCanvas, get tier(){ return tier; }, set tier(v){ tier = v; }, TIERS } };
 })();
 </script>
 </body>
