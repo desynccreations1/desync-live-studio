@@ -98,7 +98,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="tools" hidden>
   <button id="tSkip">Skip ▶▶</button><button id="tPause">Pause</button><button id="tDrop">Cinematic event</button><button id="tOrig">CINEMATIC</button>
   <button data-l="fog">Fog</button><button data-l="debris">Particles</button><button data-l="vortex">Vortex</button>
-  <button data-l="vol">Vortex 3D</button><button data-l="spark">Sparkles</button><button data-l="wx">Weather</button><button id="tView">View: tunnel</button><button id="tDis">Dissolve: on</button><button id="tWx">Wx: auto</button><button data-l="afterglow">Afterglow</button><button data-l="soul">Sigil</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
+  <button data-l="vol">Vortex 3D</button><button data-l="spark">Sparkles</button><button data-l="wx">Weather</button><button id="tView">View: tunnel</button><button id="tDis">Dissolve: on</button><button id="tDisP">Preview dissolve</button><button id="tWx">Wx: auto</button><button data-l="afterglow">Afterglow</button><button data-l="soul">Sigil</button><button data-l="camera">Camera</button><button data-l="env">Lighting</button><button data-l="sky">Sky</button><button id="tStop" class="stop">Stop</button>
 </div>
 <div id="panel" hidden><div class="box">
   <button id="pSkip">Skip song</button><button id="pPause">Pause</button><button id="pHud">Diagnostics</button>
@@ -109,7 +109,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 <div id="dlg" hidden><div class="card"><div id="dlgtxt"></div><div class="row"><button id="dlgYes" class="go">Resume</button><button id="dlgNo">Cancel</button></div></div></div>
 
 <div id="control"><div class="wrap">
-  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-auren2 · Full-frame artwork dissolve (test)</small><small id="stor"></small></header>
+  <header><h1>DESYNC LIVE STUDIO</h1><small>M1.2 1.2.0-dev5 · Volumetric tunnel (test build)</small><small id="stor"></small></header>
   <nav><button data-tab="show" class="sel">Show</button><button data-tab="library">Library</button><button data-tab="playlists">Playlists</button><button data-tab="system">System</button></nav>
   <div id="msg"></div>
 
@@ -138,7 +138,7 @@ label.ck{display:flex;gap:6px;align-items:center}
     </div>
     <div class="card" id="manualCard" hidden>
       <div class="row"><b>Manual DJ</b><span id="nowPlaying" class="mini"></span></div>
-      <div class="row"><button id="mPause">Pause</button><button id="mSkip">Skip ▶▶</button><button id="mDrop">Cinematic event</button>
+      <div class="row"><button id="mPause">Pause</button><button id="mSkip">Skip ▶▶</button><button id="mDisP">Preview dissolve</button><button id="mDrop">Cinematic event</button>
         <label class="ck"><input type="checkbox" id="mStopAfter"> Stop after this song</label><button id="mStop" class="stop">Stop</button></div>
       <div class="list" id="mQueue"></div>
     </div>
@@ -178,7 +178,7 @@ label.ck{display:flex;gap:6px;align-items:center}
 
 <script>
 'use strict';
-const VERSION = 'M1.2 1.2.0-auren2 FULL-FRAME DISSOLVE';
+const VERSION = 'M1.2 1.2.0-dev5 TUNNEL';
 const $ = id => document.getElementById(id);
 const FRAME = 1000 / 30;
 const stage = $('stage'), cv = $('gl');
@@ -1141,7 +1141,7 @@ function fallbackCanvas(){
   g.fillStyle = gr; g.fillRect(0, 0, 256, 144); return c;
 }
 function applyScene(song, img){
-  artImg = img || null; depthImg = null;
+  DIS.prevImg = artImg || DIS.prevImg; artImg = img || null; depthImg = null;
   const preset = song && song.scene === 'gravity';
   SCN.portal = !!preset; SCN.name = preset ? 'Gravity Collapse (preset)' : 'Universal';
   SCN.wave = preset ? [1.0, 0.82, 0.52] : accentOf(img);
@@ -1152,14 +1152,25 @@ function applyScene(song, img){
   SCENE = preset ? parseScene(song.sceneParams || '') : UNIVERSAL_SCENE.slice();
   if (G && glOK){ try { setSceneTextures(); } catch(e){ log('scene textures failed: ' + e.message); useFallback(true, 'texture upload failed'); } }
 }
+function dissolvePreview(){
+  if (!G || !glOK || !G.tArt){ log('preview dissolve: no renderer'); return; }
+  const gl = G.gl; if (!(CINE.on && !SCN.portal)){ log('preview dissolve: this scene has no cinematic layer'); DIS.why = 'scene without cinematic layer'; return; }
+  let tex = null, asp = G.artAspect || 16/9; const src = DIS.prevImg || artImg;
+  try { tex = texFrom(gl, src || fallbackCanvas(), true); RES.tex++; asp = src && src.naturalWidth ? src.naturalWidth/src.naturalHeight : asp; } catch(e){ tex = null; }
+  if (!tex){ log('preview dissolve: texture failed'); return; }
+  if (DIS.tex){ gl.deleteTexture(DIS.tex); RES.tex--; }
+  DIS.tex = tex; DIS.asp = asp; DIS.start = -1; DIS.count++; DIS.preview++; DIS.last = 'preview'; DIS.why = 'running';
+  DIS.lite = DIS.mode === 'lite' || (DIS.mode === 'auto' && (tier <= 1 || (st.fps && st.fps < 24))); log('artwork dissolve: preview' + (DIS.lite ? ' (lite)' : ''));
+}
+function disLine(){ return 'dissolve: ' + (DIS.on ? DIS.mode : 'off') + ' · ' + (DIS.p >= 0 ? 'RUNNING ' + (DIS.p*100).toFixed(0) + '% ' + (DIS.lite ? 'lite' : 'full') : 'idle (' + DIS.why + ')') + ' · transitions ' + DIS.count + ' (preview ' + DIS.preview + ') · last: ' + DIS.last; }
 function setSceneTextures(){
   const gl = G.gl;
   if (G.tArt){   // 1.2.0-dev4: at a song change the outgoing artwork is kept for the dissolve (released when it ends); never on the first scene or a context restore
-    if (DIS.on && !DIS.skip && CINE.on && !SCN.portal){ if (DIS.tex){ gl.deleteTexture(DIS.tex); RES.tex--; } DIS.tex = G.tArt; DIS.asp = G.artAspect || 16/9; DIS.start = -1; DIS.count++; log('ART DISSOLVE ARMED #'+DIS.count+' mode='+DIS.mode+' tier='+tier);
-      DIS.lite = tier === 0 || DIS.mode === 'lite' || (DIS.mode === 'auto' && st.fps > 0 && st.fps < 18); }
-    else { gl.deleteTexture(G.tArt); RES.tex--; } }
+    if (DIS.on && DIS.real && !DIS.skip && CINE.on && !SCN.portal && tier >= 1){ if (DIS.tex){ gl.deleteTexture(DIS.tex); RES.tex--; } DIS.tex = G.tArt; DIS.asp = G.artAspect || 16/9; DIS.start = -1; DIS.count++; DIS.last = 'song change'; DIS.why = 'running'; log('artwork dissolve: song change');
+      DIS.lite = DIS.mode === 'lite' || (DIS.mode === 'auto' && (tier <= 1 || (st.fps && st.fps < 24))); }
+    else { DIS.why = !DIS.on ? 'off' : !DIS.real ? 'first artwork' : !CINE.on || SCN.portal ? 'scene without cinematic layer' : 'quality tier 0'; gl.deleteTexture(G.tArt); RES.tex--; } }
   if (G.tDepth){ gl.deleteTexture(G.tDepth); RES.tex--; }
-  G.tArt = texFrom(gl, artImg || fallbackCanvas(), true);
+  G.tArt = texFrom(gl, artImg || fallbackCanvas(), true); DIS.real = !!artImg;
   G.tDepth = texFrom(gl, depthImg || syntheticDepth());
   if (G.tProt){ gl.deleteTexture(G.tProt); RES.tex--; }
   G.tProt = texFrom(gl, SCN.textCanvas || (() => { const c = document.createElement('canvas'); c.width = 4; c.height = 4; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 4, 4); return c; })());
@@ -1204,7 +1215,7 @@ void main(){
     // outgoing artwork -> fine luminous particles carried by a flow around the vortex -> incoming artwork re-forms from them; both ends are the exact artwork
     vec2 bP = uv; if (uPrevAsp > sa) bP.x = (uv.x - 0.5)*sa/uPrevAsp + 0.5; else bP.y = (uv.y - 0.5)*uPrevAsp/sa + 0.5;
     vec2 aP = (bP - 0.5)/uCamV.z + uCamV.xy;
-    vec3 oldC = texture(uPrevA, aP).rgb, oldS = textureLod(uPrevA, aP, 3.5).rgb, oldW = textureLod(uPrevA, aP, 6.0).rgb;
+    vec3 oldC = texture(uPrevA, aP).rgb, oldW = textureLod(uPrevA, aP, 6.0).rgb, oldS = (uDisLite > 0.5) ? oldW : textureLod(uPrevA, aP, 3.5).rgb;
     vec2 vcD = vec2(uVC.x, 1.0 - uVC.y); vec2 dvc = (a - vcD)*vec2(uArtAspect, 1.0); float rrD = clamp(length(dvc)/max(uVC.z, 0.05)*0.42, 0.0, 1.0);
     vec2 nq = uv*vec2(sa, 1.0);
     float lowN = clamp((texture(uNoise, nq*1.25 + vec2(0.021, 0.013)*uDisT).r - 0.5)*3.0 + 0.5, 0.0, 1.0);
@@ -1217,28 +1228,28 @@ void main(){
     float dOut = clamp((ppo - rOut*(1.0 - W))/W, 0.0, 1.0);
     float vNew = clamp((ppn - rIn*(1.0 - W))/W, 0.0, 1.0);
     float wo = (1.0 - dOut)*(1.0 - vNew);
-    vec3 atm = 0.035*mix(oldW, wide, smoothstep(0.3, 0.7, uDis));      // the artwork's own colour stays as atmosphere: the tunnel is revealed, not a black void
+    vec3 atm = 0.12*mix(oldW, wide, smoothstep(0.3, 0.7, uDis));      // the artwork's own colour stays as atmosphere: the tunnel is revealed, not a black void
     vec3 pc = vec3(0.0);
-    if (uDisLite < 0.5){
-      // fine particles (soft round dots, ~2 px grid, advected by a smooth flow field + swirl around the vortex): never blocks, never a tile grid
-      float cellPx = max(2.4, uRes.y/480.0);
-      vec2 fl = vec2(texture(uNoise, nq*1.7 + vec2(0.0, 0.03)*uDisT).g, texture(uNoise, nq*1.7 + vec2(0.5, 0.3) + vec2(0.03, 0.0)*uDisT).r) - 0.5;
+    {
+      // thousands of fine, soft, luminous particles (round, ~3 px) carried by a smooth flow with a swirl around the vortex; never blocks, never a tile grid
+      float cellPx = max(2.6, uRes.y/(uDisLite > 0.5 ? 300.0 : 380.0));
+      vec2 fl = 0.5*vec2(sin(nq.y*5.3 + uDisT*1.1 + 1.7*sin(nq.x*3.7 - uDisT*0.5)), cos(nq.x*4.7 - uDisT*0.9 + 1.7*sin(nq.y*2.9 + uDisT*0.4)));
       vec2 dirv = normalize(dvc + 1e-4);
-      vec2 dsp = (fl*2.2 + vec2(-dirv.y, dirv.x)*0.35 + dirv*0.28)*0.11;
-      float tOut = smoothstep(0.0, 0.55, uDis), tIn = 1.0 - smoothstep(0.30, 1.0, uDis);
-      vec2 offs = dsp*uRes.y*mix(tOut, tIn, step(0.46, uDis));
+      vec2 dsp = (fl*1.6 + vec2(-dirv.y, dirv.x)*0.55 + dirv*0.45)*0.20;
+      float tOut = smoothstep(0.0, 0.62, uDis), tIn = 1.0 - smoothstep(0.25, 1.0, uDis);
+      float ph = smoothstep(0.40, 0.56, uDis);
+      vec2 offs = dsp*uRes.y*mix(tOut, tIn, ph);
       vec2 q = (gl_FragCoord.xy - offs)/cellPx; vec2 id = floor(q), f = fract(q) - 0.5; vec2 h = hsh2(id);
-      float dd = length(f - (h - 0.5)*0.55), rad = 0.18 + 0.20*h.x;
-      float dotv = smoothstep(rad, rad*0.3, dd)*step(h.y, 0.70);
+      float dd = length(f - (h - 0.5)*0.5), rad = 0.20 + 0.20*h.x;
+      float dotv = (smoothstep(rad, 0.0, dd) + 0.30*exp(-dd*dd*10.0))*step(h.y, 0.78);
       vec2 u0 = (id + 0.5)*cellPx/uRes;
-      vec2 bq = u0; vec2 bO = bq; if (uPrevAsp > sa) bO.x = (bq.x - 0.5)*sa/uPrevAsp + 0.5; else bO.y = (bq.y - 0.5)*uPrevAsp/sa + 0.5;
-      vec2 bN = coverFit(bq, sa);
-      vec3 cO = textureLod(uPrevA, (bO - 0.5)/uCamV.z + uCamV.xy, 1.0).rgb, cN = textureLod(uArt, (bN - 0.5)/uCamV.z + uCamV.xy, 1.0).rgb;
-      float bandO = 4.0*dOut*(1.0 - dOut), bandN = 4.0*vNew*(1.0 - vNew);
-      pc = dotv*(cO*bandO*(1.0 - vNew) + cN*bandN)*3.0;
-    } else {
-      float bandO = 4.0*dOut*(1.0 - dOut), bandN = 4.0*vNew*(1.0 - vNew);
-      pc = (oldC*bandO*(1.0 - vNew) + col*bandN)*0.25;                  // lite: a soft luminous edge only
+      vec3 cp = vec3(0.0);
+      if (ph < 0.999){ vec2 bO = u0; if (uPrevAsp > sa) bO.x = (u0.x - 0.5)*sa/uPrevAsp + 0.5; else bO.y = (u0.y - 0.5)*uPrevAsp/sa + 0.5; cp += (1.0 - ph)*textureLod(uPrevA, (bO - 0.5)/uCamV.z + uCamV.xy, 1.5).rgb; }
+      if (ph > 0.001){ cp += ph*textureLod(uArt, (coverFit(u0, sa) - 0.5)/uCamV.z + uCamV.xy, 1.5).rgb; }
+      float presO = smoothstep(0.02, 0.30, dOut)*(1.0 - smoothstep(0.50, 0.92, uDis));
+      float presN = smoothstep(0.0, 0.30, ppn)*(1.0 - smoothstep(0.55, 1.0, vNew));
+      float pres = max(presO, presN);
+      pc = dotv*pres*(cp*2.4 + 0.10);
     }
     col = oldC*wo + col*vNew + atm*(1.0 - wo - vNew) + pc;
     soft = mix(oldS, soft, uDis); wide = mix(oldW, wide, uDis);
@@ -1276,9 +1287,10 @@ void main(){
     vec2 g0 = w0 + w1, g1 = w2 + w3;
     vec2 h0 = (vi + 0.5 + (-1.0 + w1/g0))/vts, h1 = (vi + 0.5 + (1.0 + w3/g1))/vts;
     vec4 vv = g0.y*(g0.x*texture(uVOL, vec2(h0.x, h0.y)) + g1.x*texture(uVOL, vec2(h1.x, h0.y))) + g1.y*(g0.x*texture(uVOL, vec2(h0.x, h1.y)) + g1.x*texture(uVOL, vec2(h1.x, h1.y)));
-    float vgD = uVOLG*(1.0 - 0.92*disMid);
+    float sgz = 1.0 - 0.6*(1.0 - smoothstep(uSigA.z*0.6, uSigA.z*1.9, length((uv - uSigA.xy)*vec2(sa, 1.0))));   // the Sigil keeps a calm background
+    float vgD = uVOLG*(1.0 + 0.45*disMid)*sgz;
     volA = vv.a*vgD*free;
-    col = col*(1.0 - 0.80*volA*(1.0 - 0.6*uKickP)) + vv.rgb*vgD*free;      // the occluding layers part on a kick: peaks rise, the troughs stay dark
+    col = col*(1.0 - 0.80*volA*(1.0 - 0.5*uKickP)) + vv.rgb*vgD*free;      // the occluding layers part on a kick: peaks rise, the troughs stay dark
   }
   // 6. VORTEX (1.1.2): the Gravity Collapse vortex rebuilt from light, air and the artwork's own blurred colour.
   //    Nothing in the artwork is bent: the swirl uses a heavily blurred copy, so faces, letters and edges stay intact.
@@ -1286,7 +1298,7 @@ void main(){
   vec2 dv = (a - vc) * vec2(uArtAspect, 1.0); float rr = length(dv) / uVC.z;
   float ang = atan(dv.y, dv.x);
   float rk = rr / (1.0 + 0.2*uKickP);                                  // 1.1.4: every beat pushes the whole vortex structure outward
-  float ringK = (uVOLM < 0.5 || uVOLM > 1.5) ? 1.0 : 0.0, cK = (uVOLM > 0.5 && uVOLM < 1.5) ? 0.0 : 1.0;   // 1.2.0-dev3: no screen-space rings while the tunnel is active
+  float ringK = (uVOLM < 0.5 || uVOLM > 1.5) ? 1.0 : 0.0, cK = (uVOLM > 0.5 && uVOLM < 1.5) ? 0.0 : 1.0, fK = (uVOLM > 0.5 && uVOLM < 1.5) ? 0.3 : 1.0;   // 1.2.0-dev3: no screen-space rings while the tunnel is active
   if (uVort > 0.001 && rr < 2.5){
     float bands = smoothstep(0.05, 0.9, sin(ang*3.0 + log(rk + 0.03)*6.0 - uVSw));   // 1.1.4: thicker arms
     vec3 vcol = uVCol;
@@ -1305,7 +1317,7 @@ void main(){
       col *= 1.0 - 0.24*(1.0 - bands)*m*min(e, 1.2)*free;                            // 1.1.4: shade between the arms: reads on bright artworks
       col += vcol * (bands*0.6 + smoke*0.85) * m * e * 0.55 * free;                  // spiral arms + smoke tunnel
       col += sw * m * smoothstep(0.0, 1.0, uVort) * 0.18 * free; }                       // the artwork's own light, swirling
-      col += mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash) * exp(-rr*rr*7.0) * (0.12*uVort*cK + 0.45*uKickP*cK + 0.8*uFlash) * free; // core (desaturated when it flashes: no saturated-red flash)
+      col += mix(uVCol, vec3(1.0), 0.25 + 0.45*uFlash) * exp(-rr*rr*7.0) * (0.12*uVort*cK + 0.45*uKickP*cK + 0.8*uFlash*fK) * free; // core (desaturated when it flashes: no saturated-red flash)
     } else vcol = mix(wide*1.5 + 0.03, uVCol2, 0.6);
     float wf = (rr - uWave.x)/0.26;                                                   // 1.1.4: thicker pressure front
     float wb = (rr - uWave.x + 0.32)/0.2; col *= 1.0 - 0.16*exp(-wb*wb)*uWave.y*free*ringK;  // a darker trough behind it: pressure, not just light                                                     // kick pressure wave: a spiral-shaped
@@ -1338,46 +1350,6 @@ void main(){
   }
   float d = length((uv - 0.5)*vec2(sa, 1.0));
   col *= mix(1.0 - uVig, 1.0, 1.0 - smoothstep(0.35, 1.15, d));
-  // AUREN2: Full-frame transition compositor, AFTER the tunnel, haze and vortex.
-  // Earlier DEV4 applied dissolve to the artwork before these effects, letting the
-  // volume paint over it. This final pass covers the ENTIRE 16:9 screen, not just
-  // the centre. It has no new textures, passes, allocations or draw calls.
-  if (uDis >= 0.0){
-    float t = clamp(uDis, 0.0, 1.0);
-    vec2 grid = vec2(3.2); // fine points at display resolution, never mosaic tiles
-    vec2 cell = floor(gl_FragCoord.xy / grid);
-    vec2 fcell = fract(gl_FragCoord.xy / grid) - 0.5;
-    vec2 jitter = (hsh2(cell + 71.0) - 0.5)*0.46;
-    float dotShape = 1.0 - smoothstep(0.10, 0.39, length(fcell-jitter));
-    float seed = hsh(cell + 213.0);
-    float radial = length((uv-0.5)*vec2(sa, 1.0)) / max(0.5*sa, 0.001);
-    // Spatially distributed erosion, so corners and edges dissolve too.
-    float order = clamp(0.78*seed + 0.22*radial, 0.0, 1.0);
-    float exitP = smoothstep(0.02, 0.48, t);
-    float entryP = smoothstep(0.51, 0.98, t);
-    float solidOld = 1.0 - smoothstep(order-0.09, order+0.12, exitP);
-    float solidNew = smoothstep(order-0.12, order+0.10, entryP);
-    // Fine drifting remnants: colored by actual artwork, with smooth time envelopes.
-    float oldDust = dotShape * smoothstep(order-0.18, order+0.02, exitP)
-                  * (1.0 - smoothstep(order+0.02, order+0.30, exitP));
-    float newDust = dotShape * smoothstep(order-0.25, order-0.03, entryP)
-                  * (1.0 - smoothstep(order-0.02, order+0.17, entryP));
-    vec2 oldUv = uv;
-    if (uPrevAsp > sa) oldUv.x = (uv.x-0.5)*sa/uPrevAsp + 0.5;
-    else oldUv.y = (uv.y-0.5)*uPrevAsp/sa + 0.5;
-    vec3 oldArt = texture(uPrevA, (oldUv-0.5)/uCamV.z + uCamV.xy).rgb;
-    vec3 newArt = texture(uArt, a).rgb;
-    // Endpoints are continuous: old image at t=0, exact normal scene at t=1.
-    float oldAlpha = clamp(solidOld + 0.72*oldDust*(1.0-solidOld), 0.0, 1.0);
-    vec3 oldOverlay = oldArt*(solidOld + 0.95*oldDust*(1.0-solidOld));
-    col = col*(1.0-oldAlpha) + oldOverlay;
-    // Incoming photo reconstructs across the full frame, then gently releases
-    // to the live-rendered scene so all normal vortex and artwork effects return.
-    float release = 1.0 - smoothstep(0.88, 1.0, t);
-    float newAlpha = clamp((solidNew + 0.68*newDust*(1.0-solidNew))*release, 0.0, 1.0);
-    vec3 newOverlay = newArt*(solidNew + 0.90*newDust*(1.0-solidNew))*release;
-    col = col*(1.0-newAlpha) + newOverlay;
-  }
   o = vec4(col, 1.0);
 }`;
 /* typography detector (same stroke test the M2 analyser uses): many light/dark alternations with mixed orientation */
@@ -1591,7 +1563,7 @@ function cineBg(W, H, now){
   gl.uniform1f(u.uAGG, agOn ? AGS.gain*(VOL.used ? 0.75 : 1)*(1 - 0.5*CINE.flash) : 0);   // never adds to a drop flash; calmer when the volume carries the depth
   gl.activeTexture(gl.TEXTURE5); gl.bindTexture(gl.TEXTURE_2D, VOL.used ? VOL.tex : G.tNoise); gl.uniform1i(u.uVOL, 5); gl.activeTexture(gl.TEXTURE0);
   let disP = -1;
-  if (DIS.tex){ if (DIS.start < 0){ DIS.start = now; log('ART DISSOLVE START'); } const pp = (now - DIS.start)/(DIS.dur*1000);
+  if (DIS.tex){ if (DIS.start < 0) DIS.start = now; const pp = (now - DIS.start)/(DIS.dur*1000);
     if (pp >= 1 || !DIS.on){ gl.deleteTexture(DIS.tex); RES.tex--; DIS.tex = null; } else disP = Math.max(pp, 0); }
   DIS.p = disP;
   gl.activeTexture(gl.TEXTURE6); gl.bindTexture(gl.TEXTURE_2D, disP >= 0 ? DIS.tex : G.tNoise); gl.uniform1i(u.uPrevA, 6); gl.activeTexture(gl.TEXTURE0);
@@ -1749,9 +1721,9 @@ function agLine(){
 const VOL_H = [0, 160, 224, 288];                    // buffer rows per tier (LOW = off: the 1.1.4 vortex is kept)
 const VOL_STEPS = [0, 12, 18, 26];   // 'cinema' ceiling: quality first, hardware optimisation is Phase D
 const FX_SPARK_N = [0, 220, 360, 520], FX_WX_N = [0, 240, 360, 520], FX_RIPPLE_N = 72;
-const DIS = { on:!/[?&]dissolve=(0|off)\b/.test(location.search), mode:(/[?&]dissolve=(lite|full)\b/.exec(location.search) || [])[1] || 'auto', tex:null, asp:1.78, start:-1, dur:4.2, p:-1, skip:false, count:0, lite:false, maxMs:0 };
+const DIS = { on:!/[?&]dissolve=(0|off)\b/.test(location.search), mode:(/[?&]dissolve=(lite|full)\b/.exec(location.search) || [])[1] || 'auto', tex:null, asp:1.78, start:-1, dur:4.4, p:-1, skip:false, count:0, lite:false, maxMs:0, real:false, prevImg:null, preview:0, why:'idle', last:'-' };
 const VOL = { ok:false, on:!/[?&]vol=0\b/.test(location.search), used:false, p:null, tex:null, fbo:null, w:0, h:0, t:0, z:0, imp:0, lastKp:0, build:0, drop:0,
-              lastT:0, steps:0, gpuMs:-1, q:null, tq:null, why:'', rot:0, drift:0, fr:[], lastFr:-9, kg:0.95, kw:0.12, fg:1.1, kt:[], kl:1, bAvg:0, cf:0, nGate:0, nSwell:0, nHit:0 };
+              lastT:0, steps:0, gpuMs:-1, q:null, tq:null, why:'', rot:0, drift:0, fr:[], lastFr:-9, kg:0.95, kw:0.12, fg:0.45, kt:[], kl:1, dm:(parseFloat((/[?&]tdens=([0-9.]+)/.exec(location.search) || [])[1]) || 1), bAvg:0, cf:0, nGate:0, nSwell:0, nHit:0 };
 const FX = { ok:false, spark:!/[?&]sp=0\b/.test(location.search), wxOn:!/[?&]wx=off\b/.test(location.search), pS:null, pW:null, mode:'off', prev:'off', f:1, nextSwitch:0,
              newScene:true, force:(/[?&]wx=(rain|snow|water)\b/.exec(location.search) || [])[1] || 'auto', t:0, lastT:0, kickRate:0, lastKp:0, own:'off', cyc:[], ci:0, drawn:0 };
 
@@ -1784,7 +1756,7 @@ void main(){
   vec2 p = (uv - uVP)*vec2(sa, 1.0)*2.0/uFov;                              // screen position from the vanishing point, in half-heights
   vec2 a = (coverFit(uv, sa) - 0.5) / uCamV.z + uCamV.xy;
   vec3 sw = textureLod(uArt, a, 5.0).rgb;                                  // the artwork's own colour here (heavily blurred)
-  vec3 tintN = mix(uVCol2, sw*1.4 + 0.02, 0.5), tintF = mix(uVCol, vec3(1.0), 0.35);
+  vec3 tintN = mix(uVCol2, sw*1.4 + 0.02, 0.5), tintF = mix(uVCol*0.9, sw*1.7 + 0.03, 0.6);   // 1.2.0-dev5: the walls carry the artwork's own colour, not a generic platinum
   float jit = 0.5 + (fract(sin(dot(gl_FragCoord.xy + 37.0*fract(floor(uTime*30.0)*0.0618), vec2(12.9898, 78.233)))*43758.5453) - 0.5)*0.30;   // white, new every frame: the eye averages it; structured patterns (IGN) show as diagonal hatching once magnified
   const float zn = 0.30, zf = 11.0; float lr = log(zf/zn), N = uSteps;
   const float kk = 0.62;                                                   // lateral extent per unit of depth: the perspective
@@ -1799,18 +1771,18 @@ void main(){
     float c = cos(th), sn = sin(th);
     vec2 ur = vec2(c*u.x - sn*u.y, sn*u.x + c*u.y);
     vec3 P = vec3(ur*(2.4 + 1.6*s), z*0.9 + uZ);                           // + uZ: the walls stream past the camera
-    float n1 = n3(P);
-    float n2 = n3(P*vec3(2.1, 2.1, 1.3) + vec3(n1*1.3, -n1*1.0, 5.3 + uDrift));
+    float n1 = n3(P*vec3(0.55, 0.55, 0.65));          // large billows: the walls read as cloud masses in perspective, not dust
+    float n2 = n3(P*vec3(1.2, 1.2, 0.9) + vec3(n1*1.3, -n1*1.0, 5.3 + uDrift));
     float nf = n1*0.62 + n2*0.38;
     if (uDetail > 0.5) nf += (n3(P*vec3(4.3, 4.3, 2.2) + vec3(n2*1.7, n1*1.3, 9.1)) - 0.5)*0.30;
     float disp = frontK(z, uF0) + frontK(z, uF1) + frontK(z, uF2) + frontK(z, uDF);
     float cav = n3(vec3(ur*0.9, z*0.42 + uZ*0.42 + 3.7));
-    float Rin = uR0*0.82*(1.0 + uTurb*(nf - 0.5)*0.65)*(0.86 + 0.36*cav) + 1.15*disp;              // irregular inner wall, pushed outward by the fronts
-    float body = smoothstep(Rin, Rin + 0.48, s) * (1.0 - smoothstep(5.8, 8.6, s));
-    float d = body*(0.10 + 0.78*smoothstep(0.26, 0.78, nf))*uDens;
+    float Rin = uR0*(1.0 + uTurb*(nf - 0.5)*0.9)*(0.80 + 0.52*cav) + 1.35*disp;              // irregular inner wall, pushed outward by the fronts
+    float body = smoothstep(Rin, Rin + 0.55, s) * (1.0 - smoothstep(6.0, 10.0, s));
+    float d = body*(0.04 + 0.96*smoothstep(0.22, 0.80, nf))*uDens*(1.0 + 1.6*smoothstep(0.35, 1.5, length(p)));   // the walls reach the screen edges
     d *= 1.0 + 0.9*clamp(disp, 0.0, 1.5);                                   // compressed cloud under a front is denser
     float toL = zf - z;
-    float Il = 0.25 + 1.35*exp(-toL/5.5);                                   // the light sits at the far end: nearer it, brighter
+    float Il = 0.62 + 0.38*exp(-toL/6.0);                                   // the light sits at the far end: nearer it, brighter
     float lam = 0.5 + 0.5*s/sqrt(s*s + toL*toL);                             // wall faces the light more as it approaches it
     float rim = exp(-pow((s - Rin - 0.12)/0.30, 2.0));                       // silver lining on the inner edge
     float depthL = smoothstep(0.5, 7.0, z);
@@ -1818,20 +1790,23 @@ void main(){
     float dsT = 0.5;
     if (uShadow > 0.5 && d > 0.03) dsT = smoothstep(0.36, 0.70, n3(vec3(ur*(2.4 + 1.6*s*0.8), P.z + 0.7)));
     float sd = exp(-max(s - Rin, 0.0)*(0.9 + 1.4*dsT)*uDens);              // light has to cross the cloud between the wall and the glow
-    vec3 lc = mix(tintN*0.20, tintF*1.45, depthL)*(0.08 + 1.5*lam*Il*sideL*(0.20 + 0.80*sd) + 0.70*rim*Il + 0.20*nf*nf);
-    float hz = (1.0 - smoothstep(Rin, Rin + 0.55, s))*dz*0.018*uDens*Il;    // luminous mist filling the open axis
+    vec3 lc = mix(tintN*0.20, tintF*1.45, depthL)*(0.08 + 1.5*lam*Il*sideL*(0.20 + 0.80*sd) + 0.80*rim*Il + 0.35*nf*nf);
+    float hz = (1.0 - smoothstep(Rin, Rin + 0.55, s))*dz*0.006*uDens*Il;    // luminous mist filling the open axis
     E += T*hz*tintF; T *= 1.0 - 0.25*hz;
     float al = 1.0 - exp(-d*min(dz, 0.5)*1.6);
+    lc *= (0.30 + 1.0*exp(-z*0.15))*(0.82 + 0.36*cav)*(1.0 + 0.9*smoothstep(0.4, 1.6, length(p)));
     lc *= 1.0 + uFG*clamp(disp, 0.0, 1.6);                                  // the cloud lights up where the pressure front compresses it: the impact has a place, not just a level
     E += T*al*lc; T *= 1.0 - al;
     if (T < 0.02) break;
   }
   vec2 pf = (bendAxis(zf) - uCamO)/(kk*zf), gp = p - pf;                    // the far end of the tunnel: the luminous centre illuminates it
   float g2 = dot(gp, gp);
-  vec3 Eg = T*mix(uVCol, vec3(1.0), 0.3)*(exp(-g2*16.0)*0.25 + exp(-g2*3.0)*0.035);
-  float egW = 0.36 + 0.45*uKW*uKick + 0.16*uDrop + 0.08*uBuild;                 // the walls: a steady level, the music moves them through the fronts
-  float egG = 0.14 + 0.38*uKG*uKick + 0.25*uDrop + 0.10*uBuild;                 // the luminous centre carries the beat and the drop
-  o = vec4(min(E*egW + Eg*egG, vec3(1.6)), (1.0 - T)*0.9);
+  vec3 Eg = T*mix(uVCol, vec3(1.0), 0.12)*(exp(-g2*34.0)*0.30 + exp(-g2*6.0)*0.05);
+  float egW = 0.60 + uKW*uKick + 0.40*uDrop + 0.16*uBuild;                 // the walls: a steady level, the music moves them through the fronts
+  float egG = 0.30 + uKG*uKick + 0.45*uDrop + 0.15*uBuild;                 // the luminous centre carries the beat and the drop
+  float veil = 0.42*exp(-g2*8.0);                                            // far-end haze: the vanishing point is seen THROUGH atmosphere (no hard bright sphere)
+  vec3 Ev = min(E*egW + Eg*egG, vec3(1.6)) + veil*0.10*tintF;
+  o = vec4(Ev, max((1.0 - T)*1.0, veil));
 }`;
 
 const FX_COMMON = `
@@ -2071,13 +2046,13 @@ function volStep(now, W, H){
   gl.uniform1f(u.uTime, VOL.t); gl.uniform1f(u.uZ, VOL.z); gl.uniform1f(u.uRot, VOL.rot); gl.uniform1f(u.uDrift, VOL.drift);
   gl.uniform1f(u.uKick, kp); gl.uniform1f(u.uBuild, bld); gl.uniform1f(u.uDrop, drop);
   gl.uniform1f(u.uTurb, 0.22 + 0.22*bld + 0.30*drop + 0.12*su);
-  gl.uniform1f(u.uDens, 0.85 + 0.45*bld + 0.30*drop);
-  gl.uniform1f(u.uR0, 1.0 + 0.035*Math.sin(VOL.t*0.35) - 0.28*bld + 0.08*su + 0.45*drop);   // breathing; tension tightens; a drop blows it open
-  gl.uniform1f(u.uFov, 1.0 - 0.045*imp - 0.10*drop);                                         // short camera push on every impact
+  gl.uniform1f(u.uDens, (1.7 + 0.45*bld + 0.4*drop)*VOL.dm);
+  gl.uniform1f(u.uR0, 1.0 + 0.035*Math.sin(VOL.t*0.35) - 0.28*bld + 0.08*su + 0.55*drop + 0.32*imp);   // breathing; tension tightens; a drop blows it open
+  gl.uniform1f(u.uFov, 1.0 - 0.13*imp - 0.22*drop);                                         // short camera push on every impact
   gl.uniform1f(u.uBend, 0.12 + 0.18*su + 0.12*bld); gl.uniform1f(u.uLa, VOL.rot*0.3);
   const am = 0.4 + 0.6*act, ks = (F.kicks % 2) ? 1 : -1;
-  gl.uniform2f(u.uCamO, 0.09*am*Math.sin(VOL.t*0.11) + 0.02*imp*ks, 0.07*am*Math.cos(VOL.t*0.09) - 0.03*imp);
-  gl.uniform1f(u.uKG, VOL.kg); gl.uniform1f(u.uKW, VOL.kw); gl.uniform1f(u.uFG, VOL.fg);
+  gl.uniform2f(u.uCamO, 0.09*am*Math.sin(VOL.t*0.11) + 0.05*imp*ks, 0.07*am*Math.cos(VOL.t*0.09) - 0.06*imp);
+  gl.uniform1f(u.uKG, VOL.kg*0.35); gl.uniform1f(u.uKW, VOL.kw); gl.uniform1f(u.uFG, VOL.fg);
   gl.uniform1f(u.uSteps, VOL_STEPS[tier]); gl.uniform1f(u.uShadow, tier >= 2 ? 1 : 0); gl.uniform1f(u.uDetail, tier >= 3 ? 1 : 0);
   gl.uniform4f(u.uF0, fv[0], fv[1], fv[2], 0); gl.uniform4f(u.uF1, fv[4], fv[5], fv[6], 0); gl.uniform4f(u.uF2, fv[8], fv[9], fv[10], 0); gl.uniform4f(u.uDF, df[0], df[1], df[2], 0);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -2167,8 +2142,9 @@ function fxLine(){
 }
 
 function smoothstep01(x){ x = x < 0 ? 0 : x > 1 ? 1 : x; return x*x*(3 - 2*x); }
-{ const b = $('tDis'); if (b){ const lab = () => { b.textContent = 'Dissolve: ' + (!DIS.on ? 'off' : DIS.mode === 'lite' ? 'lite' : DIS.mode === 'full' ? 'full' : 'on'); }; lab();
-  b.onclick = e => { e.stopPropagation(); if (DIS.on && DIS.mode === 'auto'){ DIS.mode = 'lite'; } else if (DIS.on && DIS.mode === 'lite'){ DIS.mode = 'full'; } else if (DIS.on){ DIS.on = false; } else { DIS.on = true; DIS.mode = 'auto'; } lab(); log('artwork dissolve: ' + b.textContent); }; } }
+for (const id of ['tDisP', 'mDisP']){ const b2 = $(id); if (b2) b2.onclick = e => { e.stopPropagation(); if (!DIS.on){ DIS.on = true; } dissolvePreview(); }; }
+{ const b = $('tDis'); if (b){ const lab = () => { b.textContent = 'Dissolve: ' + (!DIS.on ? 'off' : DIS.mode === 'lite' ? 'lite' : 'on'); }; lab();
+  b.onclick = e => { e.stopPropagation(); if (DIS.on && DIS.mode !== 'lite'){ DIS.mode = 'lite'; } else if (DIS.on){ DIS.on = false; } else { DIS.on = true; DIS.mode = 'auto'; } lab(); log('artwork dissolve: ' + b.textContent); }; } }
 { const b = $('tView'); if (b){ b.textContent = 'View: ' + VIEW.mode; b.onclick = e => { e.stopPropagation(); const L = ['tunnel', 'combined', 'legacy']; VIEW.mode = L[(L.indexOf(VIEW.mode) + 1) % 3]; b.textContent = 'View: ' + VIEW.mode; log('view: ' + VIEW.mode); }; } }
 { const b = $('tWx'); if (b) b.onclick = e => { e.stopPropagation(); const L = ['auto', 'rain', 'snow', 'water', 'off']; FX.force = L[(L.indexOf(FX.force === 'off' ? 'off' : FX.force) + 1) % L.length];
   FX.wxOn = FX.force !== 'off'; b.textContent = 'Wx: ' + FX.force; log('weather: ' + FX.force); }; }
@@ -2242,7 +2218,7 @@ function capText(R){
     const one = (n, a) => !a ? n + ': -' : !a.adapter ? n + ': no adapter' + (a.error ? ' (' + a.error + ')' : '') : n + ': adapter yes' + (a.fallbackAdapter ? ' (software fallback)' : '') + (a.info ? ' · ' + [a.info.vendor, a.info.architecture, a.info.device, a.info.description].filter(Boolean).join(' / ') : '') + ' · features ' + a.features.length + ' · tex2D ' + (a.limits.maxTextureDimension2D || '?');
     ln.push('WebGPU present · ' + one('core', g.core) + ' · ' + one('compatibility', g.compatibility));
   }
-  ln.push('Afterglow now: ' + agLine()); ln.push('Vortex 3D now: ' + volLine()); ln.push('Music state now: ' + tnLine()); ln.push('Sparkles/weather now: ' + fxLine());
+  ln.push('Afterglow now: ' + agLine()); ln.push('Vortex 3D now: ' + volLine()); ln.push('Music state now: ' + tnLine()); ln.push('Artwork dissolve now: ' + disLine()); ln.push('Sparkles/weather now: ' + fxLine());
   return ln.join('\n');
 }
 $('bCaps').onclick = async () => { const o = $('capOut'); o.textContent = 'probing…'; try { const R = await capReport(); AGS.diag = R; o.textContent = capText(R); log('capability report: ' + (R.webgl2 && R.webgl2.available ? 'WebGL2 ok' : 'no WebGL2') + ' · WebGPU ' + (R.webgpu.present ? 'present' : 'absent')); } catch(e){ o.textContent = 'report failed: ' + e.message; } };
@@ -2397,7 +2373,7 @@ function sigilColours(){
   const vp = SCN.vpal || { main:[0.84, 0.89, 0.97], kind:'platinum' }, m = vp.main;
   const warmGold = m[0] > 0.9 && m[1] > 0.55 && m[2] < 0.6, chroma = Math.max(...m) - Math.min(...m);
   const tint = (vp.kind === 'platinum' || warmGold || chroma < 0.2) ? [0.55, 0.78, 1.0] : m;
-  return { A:[1.0, 0.74, 0.32], B:[0.5*0.86 + 0.5*tint[0], 0.5*0.9 + 0.5*tint[1], 0.5*0.97 + 0.5*tint[2]], W:[1.0, 0.8, 0.42] };
+  return { A:[1.0, 0.74, 0.32], B:[0.86*0.86 + 0.14*tint[0], 0.86*0.9 + 0.14*tint[1], 0.86*0.97 + 0.14*tint[2]], W:[1.0, 0.8, 0.42] };   // 1.2.0-dev5: only 14 % of the artwork colour (was 50 %)
 }
 function soulDraw(gl, W, H, now){
   if (!SOUL.on || !LAY.soul || LAY.original || SOUL.broken) { SOUL.drawn = 0; return; }
@@ -2411,7 +2387,7 @@ function soulDrawInner(gl, W, H, now){
     const b1 = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b1); gl.bufferData(gl.ARRAY_BUFFER, sh.seed, gl.STATIC_DRAW); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 0, 0);
     gl.bindVertexArray(null); G.soul = { p, vao, b0, b1, ehLoc: gl.getUniformLocation(p.p, 'uEH') };
   }
-  const P = G.soul, u = P.p.u, n = SOUL_N[tier] || 1300; SOUL.n = n;
+  const P = G.soul, u = P.p.u, n = SOUL_N[Math.max(tier, 1)] || 1300; SOUL.n = n;   // 1.2.0-dev5: same counts as v1.1.4, but the heavier tunnel can never push the governor's tier below 1 and thin the Sigil to 900
   gl.useProgram(P.p.p); gl.bindVertexArray(P.vao);
   gl.disable(gl.DEPTH_TEST); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
   const asp = W/H, wN = SOUL.w*2;                                    // fixed screen anchor: no camera, no zoom, same on every artwork
@@ -2421,7 +2397,7 @@ function soulDrawInner(gl, W, H, now){
   gl.uniform1f(u.uTime, now/1000); gl.uniform1f(u.uSwirl, SOUL.sw); gl.uniform1f(u.uBreath, SOUL.breath); gl.uniform1f(u.uComp, SOUL.comp);
   gl.uniform1f(u.uPt, Math.max(1.6, 3.2*H/1080*(0.7 + 0.3*SOUL.w/0.15)));
   const c = sigilColours(); gl.uniform3f(u.uColA, ...c.A); gl.uniform3f(u.uColB, ...c.B); gl.uniform3f(u.uColW, ...c.W);
-  gl.uniform1f(u.uGain, SOUL.gain*(LAY.env ? Math.min(D.light, 1.05) : 1)*1.0);
+  gl.uniform1f(u.uGain, SOUL.gain*(LAY.env ? clamp(D.light, 0.92, 1.05) : 1)*1.0);
   gl.drawArrays(gl.POINTS, 0, n); SOUL.drawn = n;
   gl.disable(gl.BLEND);
 }
@@ -2988,7 +2964,7 @@ function hud(){
     ' · played ' + st.songs + ' · skipped ' + st.skips + ' · next ' + (PL.next ? PL.next.song.title : (PL.preparing ? 'preparing' : '-')) + '\n' +
     'scene ' + SCN.name + (CINE.on ? ' · CINEMATIC · ' + CINE.part + ' · cam z ' + CINE.z.toFixed(3) + (SCN.textBox ? ' · title detected' : '') + ' · vortex ' + (SCN.vpal ? SCN.vpal.kind : '-') : ' · classic') + ' · sigil ' + (SOUL.on ? SOUL.drawn + ' p · cpu ' + SOUL.costMs.toFixed(2) + ' ms · session: ' + SOUL.kicks + ' beats / ' + SOUL.accents + ' accents / ' + SOUL.drops + ' drops' : 'OFF') + ' · ' + (Q.shuffle ? 'shuffle' : 'sequential') + (Q.repeat ? ' · repeat' : '') + ' · end: ' + (Q.stopMode === 'none' ? 'never' : Q.stopMode === 'songs' ? 'after ' + Q.stopN + ' songs' : 'at ' + Q.stopAt) + '\n' +
     'render ' + st.fps + ' fps · p50 ' + q(0.5) + ' / p95 ' + q(0.95) + ' ms · late ' + st.late + ' · tier ' + (qMode === 'auto' ? 'AUTO ' : '') + T.name + ' · canvas ' + cv.width + 'x' + cv.height + '\n' +
-    agLine() + '\n' + volLine() + '\n' + tnLine() + '\n' + fxLine() + '\n' +
+    agLine() + '\n' + volLine() + '\n' + tnLine() + '\n' + disLine() + '\n' + fxLine() + '\n' +
     'webgl ' + (glFatal ? 'FALLBACK' : glOK ? 'ok' : 'LOST') + ' · lost ' + st.glLost + ' · restored ' + st.glRestored + ' · errors ' + st.glErrors + ' · res ' + JSON.stringify(resCounts()) + '\n' +
     'director ' + D.phase + ' · light ' + D.light.toFixed(2) + ' · drops auto ' + D.autoN + ' / manual ' + D.manN + ' · intensity ' + D.inten.toFixed(2) + '\n' +
     'rhythm BPM ' + (F.bpm ? F.bpm.toFixed(1) : '-') + ' · conf ' + F.conf.toFixed(2) + (F.locked ? ' · beat clock LOCKED' : ' · beat clock free') + ' · accents (session) ' + EV.n + ' (score ' + (EV.scLast || 0).toFixed(1) + '/' + (EV.thrLast || 0).toFixed(1) + ')' + ' · raw out latency ' + (A && A.ac ? ((A.ac.outputLatency || 0)*1000).toFixed(0) + '/' + ((A.ac.baseLatency || 0)*1000).toFixed(0) : '-') + ' ms' + ' · audio chunk ' + (F.chunkMs || 0).toFixed(0) + ' ms · out latency ' + (F.lat || 0).toFixed(0) + ' ms · kicks ' + F.kicks + ' · groove ' + F.groove.toFixed(2) + ' · pulse ' + D.pulse.toFixed(2) + ' · energy ' + F.energy.toFixed(2) + ' · build ' + D.build.toFixed(2) + '\n' +
